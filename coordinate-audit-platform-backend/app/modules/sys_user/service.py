@@ -59,8 +59,8 @@ async def register(db: AsyncSession, req: RegisterRequest) -> UserInfo:
         status=1,
     )
     user = await repository.add(db, user)
-    # 激活码一次性：注册成功即清空，防止同一个码重复注册
-    await roster_repository.clear_activate_code(db, roster)
+    # 激活码一次性：注册成功即标记已激活并清空激活码，防止同一个码重复注册
+    await roster_repository.mark_activated(db, roster)
     logger.info("新用户注册：%s（%s，角色 %s）", user.username, user.real_name, user.role)
     return UserInfo.model_validate(user)
 

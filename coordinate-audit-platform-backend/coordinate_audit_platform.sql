@@ -151,6 +151,7 @@ CREATE TABLE `sys_roster`  (
   `academy` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL DEFAULT NULL COMMENT '学院，注册时带到账号里',
   `activate_code` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL DEFAULT NULL COMMENT '激活码哈希（pwdlib 处理，不存明文）',
   `activate_expire_time` datetime(0) NULL DEFAULT NULL COMMENT '激活码过期时间，建议 24 小时',
+  `is_activated` tinyint(1) NOT NULL DEFAULT 0 COMMENT '是否已激活注册：0-否，1-是',
   `is_deleted` tinyint(1) NOT NULL DEFAULT 0 COMMENT '是否删除：0-否，1-是',
   `create_time` datetime(0) NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   `update_time` datetime(0) NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP(0) COMMENT '更新时间',

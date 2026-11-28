@@ -49,8 +49,8 @@ class RosterItem(BaseModel):
     user_type: str
     real_name: str
     academy: str | None
-    # 激活码状态：none 未生成 / active 有效 / expired 已过期
-    code_status: Literal["none", "active", "expired"]
+    # 激活/注册状态：none 未生成 / active 有效 / expired 已过期 / activated 已注册激活
+    code_status: Literal["none", "active", "expired", "activated"]
     activate_expire_time: datetime | None
     create_time: datetime
 

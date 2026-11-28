@@ -27,6 +27,9 @@ class SysRoster(Base, CreateAtMixin, UpdateAtMixin):
     activate_expire_time: Mapped[datetime | None] = mapped_column(
         DateTime, comment="激活码过期时间，建议 24 小时"
     )
+    is_activated: Mapped[int] = mapped_column(
+        SmallInteger, server_default=text("0"), comment="是否已激活注册：0-否，1-是"
+    )
     is_deleted: Mapped[int] = mapped_column(
         SmallInteger, server_default=text("0"), comment="是否删除：0-否，1-是"
     )

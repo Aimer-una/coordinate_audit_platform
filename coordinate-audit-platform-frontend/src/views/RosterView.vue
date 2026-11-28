@@ -22,6 +22,7 @@ const CODE_STATUS = {
   none: { label: '未生成', type: 'info' },
   active: { label: '有效', type: 'success' },
   expired: { label: '已过期', type: 'danger' },
+  activated: { label: '已激活', type: 'success' },
 }
 
 // 后端返回 ISO 时间串（2026-11-28T15:00:00），转成可读形式
@@ -207,8 +208,13 @@ onMounted(async () => {
       </el-table-column>
       <el-table-column label="操作" width="130" fixed="right">
         <template #default="{ row }">
-          <el-button link type="primary" @click="handleGenCode(row)">
-            {{ row.code_status === 'none' ? '生成激活码' : '重新生成' }}
+          <el-button
+            link
+            type="primary"
+            :disabled="row.code_status === 'activated'"
+            @click="handleGenCode(row)"
+          >
+            {{ { none: '生成激活码', activated: '已激活' }[row.code_status] || '重新生成' }}
           </el-button>
         </template>
       </el-table-column>

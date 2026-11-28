@@ -59,6 +59,8 @@ async def generate_activate_code(db: AsyncSession, member_id: int) -> ActivateCo
     member = await repository.get_by_id(db, member_id)
     if member is None or member.is_deleted == 1:
         raise NotFoundError("名单记录不存在")
+    if member.is_activated == 1:
+        raise ConflictError("该学号/工号已完成注册激活，无需再生成激活码")
     # 注意用模块限定调用：本模块里有同名的 generate_activate_code 服务函数，
     # 直接写 generate_activate_code() 会调到自己
     code = security.generate_activate_code()
@@ -69,9 +71,11 @@ async def generate_activate_code(db: AsyncSession, member_id: int) -> ActivateCo
 
 
 def _to_item(member: SysRoster) -> RosterItem:
-    """转成响应模型，顺便算出激活码状态（绝不带出哈希）"""
+    """转成响应模型，顺便算出激活/注册状态（绝不带出哈希）"""
     now = datetime.now()
-    if member.activate_code is None:
+    if member.is_activated == 1:
+        code_status = "activated"  # 已用激活码完成注册，激活码已被清空
+    elif member.activate_code is None:
         code_status = "none"
     elif member.activate_expire_time is not None and member.activate_expire_time > now:
         code_status = "active"
