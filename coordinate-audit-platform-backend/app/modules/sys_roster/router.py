@@ -5,7 +5,9 @@ from fastapi import APIRouter, Query
 from app.core.deps import DB, AdminUser
 from app.modules.sys_roster import service
 from app.modules.sys_roster.schemas import (
+    ACADEMIES,
     ActivateCodeResponse,
+    AcademyResponse,
     RosterCreateRequest,
     RosterItem,
     RosterPageResponse,
@@ -13,6 +15,12 @@ from app.modules.sys_roster.schemas import (
 
 # 名单管理全部是管理员操作，每个接口都挂了 require_admin
 router = APIRouter(prefix="/api/roster", tags=["校内人员名单"])
+
+
+@router.get("/academies", response_model=AcademyResponse)
+async def list_academies(_admin: AdminUser):
+    """获取可选学院列表（前端下拉的数据源，与后端校验共用一份常量）"""
+    return AcademyResponse(academies=list(ACADEMIES))
 
 
 @router.get("", response_model=RosterPageResponse)

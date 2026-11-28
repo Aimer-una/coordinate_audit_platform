@@ -1,7 +1,24 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+# 固定的学院列表：后端校验和前端下拉（GET /api/roster/academies）共用这一个来源
+ACADEMIES: tuple[str, ...] = (
+    "计算机学院",
+    "软件学院",
+    "电子信息学院",
+    "机械工程学院",
+    "经济管理学院",
+    "外国语学院",
+    "数学与统计学院",
+)
+
+
+class AcademyResponse(BaseModel):
+    """可选学院列表"""
+
+    academies: list[str]
 
 
 class RosterCreateRequest(BaseModel):
@@ -11,6 +28,13 @@ class RosterCreateRequest(BaseModel):
     user_type: Literal["student", "teacher"]
     real_name: str = Field(max_length=30)
     academy: str | None = Field(default=None, max_length=50)
+
+    @field_validator("academy")
+    @classmethod
+    def check_academy(cls, v: str | None) -> str | None:
+        if v is not None and v not in ACADEMIES:
+            raise ValueError(f"学院必须是以下之一：{'、'.join(ACADEMIES)}")
+        return v
 
 
 class RosterItem(BaseModel):
