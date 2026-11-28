@@ -1,0 +1,330 @@
+<script setup>
+import { onMounted, reactive, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { addRosterMember, genActivateCode, getAcademies, listRoster } from '@/api/roster'
+
+// ---------- 学院下拉（数据源来自后端，和后端校验共用一份列表） ----------
+const academies = ref([])
+
+// ---------- 列表查询 ----------
+const loading = ref(false)
+const items = ref([])
+const total = ref(0)
+const query = reactive({
+  page: 1,
+  page_size: 10,
+  user_type: '', // 空串表示全部
+  keyword: '',
+})
+
+const TYPE_LABELS = { student: '学生', teacher: '教师' }
+const CODE_STATUS = {
+  none: { label: '未生成', type: 'info' },
+  active: { label: '有效', type: 'success' },
+  expired: { label: '已过期', type: 'danger' },
+}
+
+// 后端返回 ISO 时间串（2026-11-28T15:00:00），转成可读形式
+const formatTime = (v) => (v ? v.replace('T', ' ').slice(0, 19) : '')
+
+async function fetchList() {
+  loading.value = true
+  try {
+    const data = await listRoster({
+      page: query.page,
+      page_size: query.page_size,
+      user_type: query.user_type || undefined,
+      keyword: query.keyword || undefined,
+    })
+    items.value = data.items
+    total.value = data.total
+  } catch {
+    // 错误提示已在 axios 拦截器里弹出
+  } finally {
+    loading.value = false
+  }
+}
+
+function handleSearch() {
+  query.page = 1
+  fetchList()
+}
+
+function handleReset() {
+  query.user_type = ''
+  query.keyword = ''
+  handleSearch()
+}
+
+function handlePageChange(page) {
+  query.page = page
+  fetchList()
+}
+
+function handleSizeChange(size) {
+  query.page_size = size
+  query.page = 1
+  fetchList()
+}
+
+// ---------- 新增成员 ----------
+const addDialogVisible = ref(false)
+const submitting = ref(false)
+const addFormRef = ref()
+const addForm = reactive({ user_no: '', user_type: 'student', real_name: '', academy: '' })
+
+const addRules = {
+  user_no: [{ required: true, message: '请输入学号/工号', trigger: 'blur' }],
+  user_type: [{ required: true, message: '请选择用户类型', trigger: 'change' }],
+  real_name: [{ required: true, message: '请输入真实姓名', trigger: 'blur' }],
+  academy: [{ required: true, message: '请选择学院', trigger: 'change' }],
+}
+
+function openAddDialog() {
+  Object.assign(addForm, { user_no: '', user_type: 'student', real_name: '', academy: '' })
+  addDialogVisible.value = true
+}
+
+async function submitAdd() {
+  await addFormRef.value.validate()
+  submitting.value = true
+  try {
+    await addRosterMember({ ...addForm, academy: addForm.academy || null })
+    ElMessage.success('添加成功')
+    addDialogVisible.value = false
+    fetchList()
+  } catch {
+    // 409（学号已存在）等错误提示已在拦截器里弹出
+  } finally {
+    submitting.value = false
+  }
+}
+
+// ---------- 生成激活码 ----------
+const codeDialogVisible = ref(false)
+const codeInfo = reactive({ code: '', realName: '', userNo: '', expireTime: '' })
+
+async function handleGenCode(row) {
+  try {
+    await ElMessageBox.confirm(
+      `确认为「${row.real_name}（${row.user_no}）」生成激活码？` +
+        (row.code_status === 'none' ? '' : '该成员已有激活码，重新生成会使旧码立即失效。'),
+      '生成激活码',
+      { confirmButtonText: '生成', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch {
+    return // 用户点了取消
+  }
+  try {
+    const data = await genActivateCode(row.id)
+    codeInfo.code = data.code
+    codeInfo.realName = row.real_name
+    codeInfo.userNo = row.user_no
+    codeInfo.expireTime = formatTime(data.expire_time)
+    codeDialogVisible.value = true
+    fetchList() // 刷新列表里的激活码状态列
+  } catch {
+    // 错误提示已在拦截器里弹出
+  }
+}
+
+async function copyCode() {
+  try {
+    await navigator.clipboard.writeText(codeInfo.code)
+    ElMessage.success('已复制到剪贴板')
+  } catch {
+    ElMessage.warning('复制失败，请手动选中复制')
+  }
+}
+
+onMounted(async () => {
+  fetchList()
+  try {
+    const data = await getAcademies()
+    academies.value = data.academies
+  } catch {
+    // 错误提示已在拦截器里弹出
+  }
+})
+</script>
+
+<template>
+  <el-card>
+    <!-- 顶部：筛选 + 新增 -->
+    <div class="toolbar">
+      <el-form inline @submit.prevent>
+        <el-form-item label="用户类型">
+          <el-select v-model="query.user_type" style="width: 120px" @change="handleSearch">
+            <el-option label="全部" value="" />
+            <el-option label="学生" value="student" />
+            <el-option label="教师" value="teacher" />
+          </el-select>
+        </el-form-item>
+        <el-form-item>
+          <el-input
+            v-model="query.keyword"
+            placeholder="学号/工号 或 姓名"
+            clearable
+            style="width: 200px"
+            @keyup.enter="handleSearch"
+            @clear="handleSearch"
+          />
+        </el-form-item>
+        <el-form-item>
+          <el-button type="primary" :icon="'Search'" @click="handleSearch">搜索</el-button>
+          <el-button @click="handleReset">重置</el-button>
+        </el-form-item>
+      </el-form>
+      <el-button type="primary" :icon="'Plus'" @click="openAddDialog">新增成员</el-button>
+    </div>
+
+    <!-- 列表 -->
+    <el-table v-loading="loading" :data="items" stripe>
+      <el-table-column prop="user_no" label="学号/工号" width="160" />
+      <el-table-column prop="real_name" label="姓名" width="120" />
+      <el-table-column label="类型" width="90">
+        <template #default="{ row }">
+          <el-tag :type="row.user_type === 'student' ? 'primary' : 'success'">
+            {{ TYPE_LABELS[row.user_type] || row.user_type }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="学院" min-width="140">
+        <template #default="{ row }">{{ row.academy || '-' }}</template>
+      </el-table-column>
+      <el-table-column label="激活码" min-width="180">
+        <template #default="{ row }">
+          <el-tag :type="CODE_STATUS[row.code_status].type">
+            {{ CODE_STATUS[row.code_status].label }}
+          </el-tag>
+          <div v-if="row.code_status === 'active'" class="expire-text">
+            有效期至 {{ formatTime(row.activate_expire_time) }}
+          </div>
+        </template>
+      </el-table-column>
+      <el-table-column label="添加时间" width="170">
+        <template #default="{ row }">{{ formatTime(row.create_time) }}</template>
+      </el-table-column>
+      <el-table-column label="操作" width="130" fixed="right">
+        <template #default="{ row }">
+          <el-button link type="primary" @click="handleGenCode(row)">
+            {{ row.code_status === 'none' ? '生成激活码' : '重新生成' }}
+          </el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+
+    <!-- 分页 -->
+    <div class="pagination">
+      <el-pagination
+        v-model:current-page="query.page"
+        :total="total"
+        :page-size="query.page_size"
+        :page-sizes="[10, 20, 50]"
+        layout="total, sizes, prev, pager, next"
+        @current-change="handlePageChange"
+        @size-change="handleSizeChange"
+      />
+    </div>
+  </el-card>
+
+  <!-- 新增成员对话框 -->
+  <el-dialog v-model="addDialogVisible" title="新增名单成员" width="460px">
+    <el-form
+      ref="addFormRef"
+      :model="addForm"
+      :rules="addRules"
+      label-width="90px"
+      @submit.prevent
+    >
+      <el-form-item label="学号/工号" prop="user_no">
+        <el-input v-model="addForm.user_no" placeholder="注册时将按此账号核对" />
+      </el-form-item>
+      <el-form-item label="用户类型" prop="user_type">
+        <el-radio-group v-model="addForm.user_type">
+          <el-radio value="student">学生</el-radio>
+          <el-radio value="teacher">教师</el-radio>
+        </el-radio-group>
+      </el-form-item>
+      <el-form-item label="真实姓名" prop="real_name">
+        <el-input v-model="addForm.real_name" placeholder="注册时将按此核对姓名" />
+      </el-form-item>
+      <el-form-item label="学院">
+        <el-select
+          v-model="addForm.academy"
+          placeholder="请选择学院（注册时自动带到账号）"
+          clearable
+          style="width: 100%"
+        >
+          <el-option v-for="a in academies" :key="a" :label="a" :value="a" />
+        </el-select>
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button @click="addDialogVisible = false">取消</el-button>
+      <el-button type="primary" :loading="submitting" @click="submitAdd">确定</el-button>
+    </template>
+  </el-dialog>
+
+  <!-- 激活码展示对话框 -->
+  <el-dialog v-model="codeDialogVisible" title="激活码生成成功" width="420px">
+    <el-alert
+      type="warning"
+      :closable="false"
+      title="激活码明文只显示这一次，请立即复制并发送给本人，关闭后将无法再次查看"
+    />
+    <div class="code-box">
+      <span class="code-text">{{ codeInfo.code }}</span>
+      <el-button type="primary" size="small" :icon="'CopyDocument'" @click="copyCode">复制</el-button>
+    </div>
+    <div class="code-meta">
+      请发给 {{ codeInfo.realName }}（{{ codeInfo.userNo }}），有效期至 {{ codeInfo.expireTime }}
+    </div>
+    <template #footer>
+      <el-button type="primary" @click="codeDialogVisible = false">我已发给本人</el-button>
+    </template>
+  </el-dialog>
+</template>
+
+<style scoped>
+.toolbar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.pagination {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+.expire-text {
+  margin-top: 2px;
+  font-size: 12px;
+  color: #909399;
+}
+
+.code-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin: 20px 0 8px;
+}
+
+.code-text {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 4px;
+  font-family: Consolas, Menlo, monospace;
+  user-select: all;
+}
+
+.code-meta {
+  text-align: center;
+  color: #909399;
+  font-size: 13px;
+}
+</style>

@@ -1,0 +1,44 @@
+import { createRouter, createWebHistory } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { getUser, getToken } from '@/utils/auth'
+import AdminLayout from '@/layouts/AdminLayout.vue'
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    {
+      path: '/login',
+      name: 'login',
+      component: () => import('@/views/LoginView.vue'),
+    },
+    {
+      path: '/',
+      component: AdminLayout,
+      children: [
+        { path: '', redirect: '/roster' },
+        {
+          path: 'roster',
+          name: 'roster',
+          component: () => import('@/views/RosterView.vue'),
+          meta: { title: '校内人员名单', requiresAuth: true, roles: ['admin'] },
+        },
+      ],
+    },
+    { path: '/:pathMatch(.*)*', redirect: '/roster' },
+  ],
+})
+
+router.beforeEach((to) => {
+  if (to.meta.requiresAuth && !getToken()) {
+    return { path: '/login', query: { redirect: to.fullPath } }
+  }
+  if (to.meta.roles) {
+    const user = getUser()
+    if (!user || !to.meta.roles.includes(user.role)) {
+      ElMessage.error('没有权限访问该页面')
+      return false
+    }
+  }
+})
+
+export default router
