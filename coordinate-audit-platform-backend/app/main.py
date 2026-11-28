@@ -2,10 +2,12 @@ import sys
 from contextlib import asynccontextmanager
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.core.config import settings
+from app.core.exceptions import ApplicationError
 from app.modules.sys_roster.router import router as roster_router
 from app.modules.sys_user.router import router as user_router
 from app.modules.sys_user.service import bootstrap_admin
@@ -19,6 +21,20 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title=settings.app.name, lifespan=lifespan)
+
+
+@app.exception_handler(ApplicationError)
+async def application_error_handler(request: Request, exc: ApplicationError) -> JSONResponse:
+    """业务异常统一转成 JSON 响应。
+    未登录访问 → 响应是 401 + 响应头 www-authenticate: Bearer （curl/浏览器/工具能据此知道该用 Token 认证）
+    """
+    headers = {"WWW-Authenticate": "Bearer"} if exc.status_code == 401 else None
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": exc.message, "code": exc.code},
+        headers=headers,
+    )
+
 
 app.add_middleware(
     CORSMiddleware,

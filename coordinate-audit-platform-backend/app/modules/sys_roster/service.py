@@ -1,12 +1,12 @@
 import logging
 from datetime import datetime, timedelta
 
-from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import security
 from app.core.config import settings
+from app.core.exceptions import ConflictError, NotFoundError
 from app.modules.sys_roster import repository
 from app.modules.sys_roster.models import SysRoster
 from app.modules.sys_roster.schemas import (
@@ -24,10 +24,7 @@ USER_TYPE_NAMES = {"student": "学生", "teacher": "教师"}
 async def add_member(db: AsyncSession, req: RosterCreateRequest) -> RosterItem:
     """添加学生/教师到校内名单"""
     if await repository.get_by_user_no(db, req.user_no):
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            f"{USER_TYPE_NAMES[req.user_type]} {req.user_no} 已在名单中",
-        )
+        raise ConflictError(f"{USER_TYPE_NAMES[req.user_type]} {req.user_no} 已在名单中")
     member = SysRoster(
         user_no=req.user_no,
         user_type=req.user_type,
@@ -39,7 +36,7 @@ async def add_member(db: AsyncSession, req: RosterCreateRequest) -> RosterItem:
     except IntegrityError:
         # 并发插入撞了 uk_user_no 唯一索引的兜底
         await db.rollback()
-        raise HTTPException(status.HTTP_409_CONFLICT, f"学号/工号 {req.user_no} 已在名单中")
+        raise ConflictError(f"学号/工号 {req.user_no} 已在名单中")
     return _to_item(member)
 
 
@@ -61,7 +58,7 @@ async def generate_activate_code(db: AsyncSession, member_id: int) -> ActivateCo
     """为名单成员生成激活码：明文只返回一次，库里只存哈希和过期时间"""
     member = await repository.get_by_id(db, member_id)
     if member is None or member.is_deleted == 1:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "名单记录不存在")
+        raise NotFoundError("名单记录不存在")
     # 注意用模块限定调用：本模块里有同名的 generate_activate_code 服务函数，
     # 直接写 generate_activate_code() 会调到自己
     code = security.generate_activate_code()

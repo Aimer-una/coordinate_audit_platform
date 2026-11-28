@@ -1,11 +1,11 @@
 import logging
 from datetime import datetime
 
-from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.db import SessionLocal
+from app.core.exceptions import BadRequestError, ConflictError, ForbiddenError, UnauthorizedError
 from app.core.security import create_access_token, hash_secret, verify_secret
 from app.modules.sys_roster import repository as roster_repository
 from app.modules.sys_user import repository
@@ -20,9 +20,9 @@ async def login(db: AsyncSession, req: LoginRequest) -> LoginResponse:
     user = await repository.get_by_username(db, req.username)
     # 用户不存在和密码错误返回同一个提示，避免向外界暴露“该账号是否存在”
     if user is None or not verify_secret(req.password, user.password):
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "用户名或密码错误")
+        raise UnauthorizedError("用户名或密码错误")
     if user.status != 1:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "账号已被禁用，请联系管理员")
+        raise ForbiddenError("账号已被禁用，请联系管理员")
     return LoginResponse(
         access_token=create_access_token(user.id, user.role),
         user=UserInfo.model_validate(user),
@@ -36,20 +36,17 @@ async def register(db: AsyncSession, req: RegisterRequest) -> UserInfo:
     """
     roster = await roster_repository.get_by_user_no(db, req.user_no)
     if roster is None:
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST,
-            "学号/工号不在校内人员名单中，请联系管理员录入名单并发放激活码",
-        )
+        raise BadRequestError("学号/工号不在校内人员名单中，请联系管理员录入名单并发放激活码")
     if roster.real_name != req.real_name:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "姓名与名单登记信息不符，请核对后重试")
+        raise BadRequestError("姓名与名单登记信息不符，请核对后重试")
     if await repository.get_by_username(db, req.user_no):
-        raise HTTPException(status.HTTP_409_CONFLICT, "该学号/工号已注册过账号，请直接登录")
+        raise ConflictError("该学号/工号已注册过账号，请直接登录")
     if roster.activate_code is None:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "该账号还没有可用的激活码，请联系管理员生成")
+        raise BadRequestError("该账号还没有可用的激活码，请联系管理员生成")
     if roster.activate_expire_time is None or roster.activate_expire_time < datetime.now():
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "激活码已过期，请联系管理员重新生成")
+        raise BadRequestError("激活码已过期，请联系管理员重新生成")
     if not verify_secret(req.activate_code, roster.activate_code):
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "激活码不正确，请核对后重试")
+        raise BadRequestError("激活码不正确，请核对后重试")
 
     user = SysUser(
         username=req.user_no,
