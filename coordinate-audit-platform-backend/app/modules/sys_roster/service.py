@@ -1,0 +1,92 @@
+import logging
+from datetime import datetime, timedelta
+
+from fastapi import HTTPException, status
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core import security
+from app.core.config import settings
+from app.modules.sys_roster import repository
+from app.modules.sys_roster.models import SysRoster
+from app.modules.sys_roster.schemas import (
+    ActivateCodeResponse,
+    RosterCreateRequest,
+    RosterItem,
+    RosterPageResponse,
+)
+
+logger = logging.getLogger(__name__)
+
+USER_TYPE_NAMES = {"student": "学生", "teacher": "教师"}
+
+
+async def add_member(db: AsyncSession, req: RosterCreateRequest) -> RosterItem:
+    """添加学生/教师到校内名单"""
+    if await repository.get_by_user_no(db, req.user_no):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"{USER_TYPE_NAMES[req.user_type]} {req.user_no} 已在名单中",
+        )
+    member = SysRoster(
+        user_no=req.user_no,
+        user_type=req.user_type,
+        real_name=req.real_name,
+        academy=req.academy,
+    )
+    try:
+        member = await repository.add(db, member)
+    except IntegrityError:
+        # 并发插入撞了 uk_user_no 唯一索引的兜底
+        await db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, f"学号/工号 {req.user_no} 已在名单中")
+    return _to_item(member)
+
+
+async def page_members(
+    db: AsyncSession,
+    user_type: str | None,
+    keyword: str | None,
+    page: int,
+    page_size: int,
+) -> RosterPageResponse:
+    """分页查询名单"""
+    items, total = await repository.page(
+        db, user_type, keyword, offset=(page - 1) * page_size, limit=page_size
+    )
+    return RosterPageResponse(total=total, items=[_to_item(i) for i in items])
+
+
+async def generate_activate_code(db: AsyncSession, member_id: int) -> ActivateCodeResponse:
+    """为名单成员生成激活码：明文只返回一次，库里只存哈希和过期时间"""
+    member = await repository.get_by_id(db, member_id)
+    if member is None or member.is_deleted == 1:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "名单记录不存在")
+    # 注意用模块限定调用：本模块里有同名的 generate_activate_code 服务函数，
+    # 直接写 generate_activate_code() 会调到自己
+    code = security.generate_activate_code()
+    expire_time = datetime.now() + timedelta(minutes=settings.activate_code.expire_minutes)
+    await repository.set_activate_code(db, member, security.hash_secret(code), expire_time)
+    logger.info("已为名单成员 %s（%s）生成新激活码", member.real_name, member.user_no)
+    return ActivateCodeResponse(code=code, expire_time=expire_time)
+
+
+def _to_item(member: SysRoster) -> RosterItem:
+    """转成响应模型，顺便算出激活码状态（绝不带出哈希）"""
+    now = datetime.now()
+    if member.activate_code is None:
+        code_status = "none"
+    elif member.activate_expire_time is not None and member.activate_expire_time > now:
+        code_status = "active"
+    else:
+        code_status = "expired"
+    return RosterItem(
+        id=member.id,
+        user_no=member.user_no,
+        user_type=member.user_type,
+        real_name=member.real_name,
+        academy=member.academy,
+        code_status=code_status,
+        activate_expire_time=member.activate_expire_time,
+        create_time=member.create_time,
+    )

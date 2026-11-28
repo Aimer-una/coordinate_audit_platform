@@ -1,0 +1,41 @@
+from typing import Literal
+
+from fastapi import APIRouter, Query
+
+from app.core.deps import DB, AdminUser
+from app.modules.sys_roster import service
+from app.modules.sys_roster.schemas import (
+    ActivateCodeResponse,
+    RosterCreateRequest,
+    RosterItem,
+    RosterPageResponse,
+)
+
+# 名单管理全部是管理员操作，每个接口都挂了 require_admin
+router = APIRouter(prefix="/api/roster", tags=["校内人员名单"])
+
+
+@router.get("", response_model=RosterPageResponse)
+async def list_roster(
+    db: DB,
+    _admin: AdminUser,
+    page: int = Query(1, ge=1, description="页码，从 1 开始"),
+    page_size: int = Query(10, ge=1, le=100, description="每页条数"),
+    user_type: Literal["student", "teacher"] | None = Query(None, description="按类型筛选"),
+    keyword: str | None = Query(None, max_length=50, description="按学号/工号或姓名模糊搜索"),
+):
+    """分页查询校内人员名单"""
+    return await service.page_members(db, user_type, keyword, page, page_size)
+
+
+@router.post("", response_model=RosterItem, status_code=201)
+async def add_member(req: RosterCreateRequest, db: DB, _admin: AdminUser):
+    """添加学生/教师到校内名单（注册时按名单核对学号和姓名）"""
+    return await service.add_member(db, req)
+
+
+@router.post("/{member_id}/activate-code", response_model=ActivateCodeResponse)
+async def generate_activate_code(member_id: int, db: DB, _admin: AdminUser):
+    """为名单成员生成激活码。明文只在本次响应里返回一次，请立即复制发给本人；
+    重新生成会使旧码立即失效"""
+    return await service.generate_activate_code(db, member_id)
