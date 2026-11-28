@@ -11,7 +11,7 @@
  Target Server Version : 80031
  File Encoding         : 65001
 
- Date: 28/11/2026 14:12:03
+ Date: 28/11/2026 16:52:37
 */
 
 SET NAMES utf8mb4;
@@ -138,6 +138,28 @@ CREATE TABLE `review_score`  (
   `update_time` datetime(0) NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP(0) COMMENT '修改时间',
   PRIMARY KEY (`id`) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '评审打分记录表' ROW_FORMAT = Dynamic;
+
+-- ----------------------------
+-- Table structure for sys_roster
+-- ----------------------------
+DROP TABLE IF EXISTS `sys_roster`;
+CREATE TABLE `sys_roster`  (
+  `id` bigint(0) NOT NULL AUTO_INCREMENT COMMENT '主键',
+  `user_no` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT '学号/工号',
+  `user_type` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT '用户类型：student/teacher',
+  `real_name` varchar(30) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT '真实姓名，注册时核对用',
+  `academy` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL DEFAULT NULL COMMENT '学院，注册时带到账号里',
+  `activate_code` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL DEFAULT NULL COMMENT '激活码哈希（pwdlib 处理，不存明文）',
+  `activate_expire_time` datetime(0) NULL DEFAULT NULL COMMENT '激活码过期时间，建议 24 小时',
+  `is_deleted` tinyint(1) NOT NULL DEFAULT 0 COMMENT '是否删除：0-否，1-是',
+  `create_time` datetime(0) NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `update_time` datetime(0) NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP(0) COMMENT '更新时间',
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `uk_user_no`(`user_no`) USING BTREE,
+  INDEX `idx_user_type`(`user_type`) USING BTREE,
+  INDEX `idx_academy`(`academy`) USING BTREE,
+  INDEX `idx_activate_expire_time`(`activate_expire_time`) USING BTREE
+) ENGINE = InnoDB AUTO_INCREMENT = 1 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_general_ci COMMENT = '校内人员名单表（学生/教师账号）' ROW_FORMAT = Dynamic;
 
 -- ----------------------------
 -- Table structure for sys_user
