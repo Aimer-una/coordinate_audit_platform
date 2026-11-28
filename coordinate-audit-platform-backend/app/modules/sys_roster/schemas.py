@@ -27,12 +27,14 @@ class RosterCreateRequest(BaseModel):
     user_no: str = Field(max_length=50, description="学号/工号")
     user_type: Literal["student", "teacher"]
     real_name: str = Field(max_length=30)
-    academy: str | None = Field(default=None, max_length=50)
+    academy: str | None = Field(description="学院，注册时带到账号里")
 
     @field_validator("academy")
     @classmethod
     def check_academy(cls, v: str | None) -> str | None:
-        if v is not None and v not in ACADEMIES:
+        if v is None:
+            raise ValueError("学院不能为空")
+        if v not in ACADEMIES:
             raise ValueError(f"学院必须是以下之一：{'、'.join(ACADEMIES)}")
         return v
 
