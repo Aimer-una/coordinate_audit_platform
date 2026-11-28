@@ -58,3 +58,10 @@ async def set_activate_code(
     member.activate_expire_time = expire_time
     await db.commit()
     await db.refresh(member)
+
+
+async def clear_activate_code(db: AsyncSession, member: SysRoster) -> None:
+    """注册成功后清空激活码，保证一个码只能用一次"""
+    member.activate_code = None
+    member.activate_expire_time = None
+    await db.commit()
