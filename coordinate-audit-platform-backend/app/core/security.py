@@ -29,6 +29,11 @@ def generate_activate_code(length: int | None = None) -> str:
     return "".join(secrets.choice(ACTIVATE_CODE_CHARS) for _ in range(n))
 
 
+def generate_numeric_code(length: int = 6) -> str:
+    """生成数字验证码（邮箱验证码等场景，secrets 安全随机）"""
+    return "".join(secrets.choice("0123456789") for _ in range(length))
+
+
 def create_access_token(user_id: int, role: str) -> str:
     """签发 JWT，载荷里带用户 id 和角色"""
     payload = {

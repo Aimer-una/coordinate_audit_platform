@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
+import { SwitchButton } from '@element-plus/icons-vue'
 import { clearAuth, getUser } from '@/utils/auth'
 
 const router = useRouter()
@@ -15,10 +16,38 @@ function handleLogout() {
 <template>
   <el-container class="layout">
     <el-header class="header">
-      <div class="title">大学生竞赛协作与评审平台 · 管理端</div>
+      <div class="left">
+        <div class="brand">
+          <span class="logo-chip">
+            <el-icon :size="20"><Trophy /></el-icon>
+          </span>
+          <div class="brand-text">
+            <div class="title">大学生竞赛协作与评审平台</div>
+            <div class="subtitle">管理端</div>
+          </div>
+        </div>
+        <nav class="nav">
+          <router-link to="/roster" class="nav-item" active-class="nav-item--active">
+            校内人员名单
+          </router-link>
+          <router-link to="/competitions" class="nav-item" active-class="nav-item--active">
+            竞赛管理
+          </router-link>
+        </nav>
+      </div>
       <div class="right">
-        <span class="name">{{ user?.real_name }}（{{ user?.username }}）</span>
-        <el-button link type="danger" @click="handleLogout">退出登录</el-button>
+        <el-avatar class="avatar" :size="34">
+          <el-icon :size="18"><User /></el-icon>
+        </el-avatar>
+        <div class="user-info">
+          <div class="name">{{ user?.real_name }}</div>
+          <div class="account">{{ user?.username }}</div>
+        </div>
+        <el-divider direction="vertical" />
+        <el-button class="logout-btn" link @click="handleLogout">
+          <el-icon class="logout-icon"><SwitchButton /></el-icon>
+          退出登录
+        </el-button>
       </div>
     </el-header>
     <el-main class="main">
@@ -36,26 +65,114 @@ function handleLogout() {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  height: 64px;
   background-color: #fff;
-  border-bottom: 1px solid #e4e7ed;
+  box-shadow: 0 2px 12px rgba(23, 37, 90, 0.06);
+  position: relative;
+  z-index: 10;
 }
 
-.title {
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.right {
+.brand {
   display: flex;
   align-items: center;
   gap: 12px;
 }
 
-.name {
-  color: #606266;
+.left {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+}
+
+.nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.nav-item {
+  padding: 8px 16px;
+  border-radius: 8px;
+  font-size: 14px;
+  color: #4b5563;
+  text-decoration: none;
+  transition: all 0.2s;
+}
+
+.nav-item:hover {
+  background-color: #f3f4f6;
+}
+
+.nav-item--active {
+  color: #1d4ed8;
+  background-color: rgba(29, 78, 216, 0.08);
+  font-weight: 600;
+}
+
+.logo-chip {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  color: #fff;
+  background: linear-gradient(135deg, #1d4ed8, #4f46e5);
+  box-shadow: 0 4px 10px rgba(67, 56, 202, 0.3);
+}
+
+.brand-text .title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #1f2937;
+  letter-spacing: 0.5px;
+}
+
+.brand-text .subtitle {
+  font-size: 11px;
+  color: #9ca3af;
+  letter-spacing: 2px;
+}
+
+.right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.avatar {
+  background: linear-gradient(135deg, #1d4ed8, #4f46e5);
+  flex-shrink: 0;
+}
+
+.user-info {
+  line-height: 1.3;
+}
+
+.user-info .name {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.user-info .account {
+  font-size: 12px;
+  color: #9ca3af;
+}
+
+.logout-btn {
+  color: #6b7280;
+}
+
+.logout-icon {
+  margin-right: 4px;
+}
+
+.logout-btn:hover {
+  color: #ef4444;
 }
 
 .main {
-  background-color: #f5f7fa;
+  background-color: #f5f7fb;
+  padding: 20px;
 }
 </style>

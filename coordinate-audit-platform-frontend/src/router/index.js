@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getUser, getToken } from '@/utils/auth'
 import AdminLayout from '@/layouts/AdminLayout.vue'
+import StudentLayout from '@/layouts/StudentLayout.vue'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -17,6 +18,11 @@ const router = createRouter({
       component: () => import('@/views/RegisterView.vue'),
     },
     {
+      path: '/forgot-password',
+      name: 'forgotPassword',
+      component: () => import('@/views/ForgotPasswordView.vue'),
+    },
+    {
       path: '/',
       component: AdminLayout,
       children: [
@@ -26,6 +32,24 @@ const router = createRouter({
           name: 'roster',
           component: () => import('@/views/RosterView.vue'),
           meta: { title: '校内人员名单', requiresAuth: true, roles: ['admin'] },
+        },
+        {
+          path: 'competitions',
+          name: 'competitions',
+          component: () => import('@/views/CompetitionView.vue'),
+          meta: { title: '竞赛管理', requiresAuth: true, roles: ['admin'] },
+        },
+      ],
+    },
+    {
+      path: '/team',
+      component: StudentLayout,
+      children: [
+        {
+          path: 'create',
+          name: 'teamCreate',
+          component: () => import('@/views/TeamCreateView.vue'),
+          meta: { title: '创建队伍', requiresAuth: true, roles: ['student'] },
         },
       ],
     },

@@ -66,6 +66,23 @@ class CorsSettings(EnvSettings):
     # 允许跨域的前端地址（vite dev 默认 5173 端口）
     origins: list[str] = Field(alias="CORS_ORIGINS", default=["http://localhost:5173", "http://127.0.0.1:5173"])
 
+class SmtpSettings(EnvSettings):
+    """SMTP 邮件服务配置（QQ 邮箱示例：host 用 smtp.qq.com，端口 465 SSL）"""
+    host: str = Field(alias="SMTP_HOST", default="smtp.qq.com")
+    port: int = Field(alias="SMTP_PORT", default=465)
+    # 发件邮箱；不配置 SMTP_USER 时进入开发模式：验证码只打印到后端日志，不真实发信
+    user: str = Field(alias="SMTP_USER", default="")
+    # SMTP 授权码（不是邮箱登录密码），在邮箱设置里开启 SMTP 服务后生成
+    password: str = Field(alias="SMTP_PASSWORD", default="")
+    # 发件人显示地址，默认同 SMTP_USER
+    from_email: str = Field(alias="SMTP_FROM", default="")
+
+class EmailCodeSettings(EnvSettings):
+    """邮箱验证码配置（忘记密码）"""
+    expire_minutes: int = Field(alias="EMAIL_CODE_EXPIRE_MINUTES", default=3)
+    resend_seconds: int = Field(alias="EMAIL_CODE_RESEND_SECONDS", default=60)
+    max_attempts: int = Field(alias="EMAIL_CODE_MAX_ATTEMPTS", default=5)
+
 class Settings(BaseSettings):
     """全局配置入口：按模块拆分，settings.app / settings.db / settings.jwt ..."""
     app: AppSettings = Field(default_factory=AppSettings)
@@ -74,6 +91,8 @@ class Settings(BaseSettings):
     activate_code: ActivateCodeSettings = Field(default_factory=ActivateCodeSettings)
     bootstrap_admin: BootstrapAdminSettings = Field(default_factory=BootstrapAdminSettings)
     cors: CorsSettings = Field(default_factory=CorsSettings)
+    smtp: SmtpSettings = Field(default_factory=SmtpSettings)
+    email_code: EmailCodeSettings = Field(default_factory=EmailCodeSettings)
 
 
 settings = Settings()

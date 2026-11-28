@@ -19,6 +19,7 @@ class UserInfo(BaseModel):
     username: str
     real_name: str
     role: str
+    academy: str | None = None
 
 
 class LoginResponse(BaseModel):
@@ -37,7 +38,8 @@ class RegisterRequest(BaseModel):
     activate_code: str = Field(min_length=1, max_length=20, description="管理员发放的激活码")
     password: str = Field(min_length=6, max_length=100)
     phone: str | None = Field(default=None, max_length=20)
-    email: str | None = Field(default=None, max_length=50)
+    # 必填：忘记密码时用于接收验证码；类型保留 None 让校验器能给出中文提示
+    email: str | None = Field(description="邮箱，忘记密码时接收验证码用")
 
     @field_validator("user_no", "real_name")
     @classmethod
@@ -64,8 +66,23 @@ class RegisterRequest(BaseModel):
     @classmethod
     def check_email(cls, v: str | None) -> str | None:
         if v is None or not v.strip():
-            return None
+            raise ValueError("邮箱不能为空")
         v = v.strip()
         if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", v):
             raise ValueError("邮箱格式不正确")
         return v
+
+
+class ForgotPasswordSendRequest(BaseModel):
+    """申请密码重置验证码：学号 + 登记邮箱，匹配才发码"""
+
+    username: str = Field(max_length=50, description="学号/工号")
+    email: str = Field(max_length=50, description="注册时登记的邮箱")
+
+
+class ForgotPasswordResetRequest(BaseModel):
+    """凭验证码重置密码"""
+
+    username: str = Field(max_length=50, description="学号/工号")
+    code: str = Field(min_length=1, max_length=6, description="邮箱收到的验证码")
+    new_password: str = Field(min_length=6, max_length=100)

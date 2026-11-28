@@ -150,8 +150,17 @@ onMounted(async () => {
 </script>
 
 <template>
-  <el-card>
-    <!-- 顶部：筛选 + 新增 -->
+  <el-card class="roster-card" shadow="never">
+    <!-- 页头：标题说明 + 新增入口 -->
+    <div class="card-header">
+      <div class="header-text">
+        <h2 class="page-title">校内人员名单</h2>
+        <p class="page-desc">注册时按此名单核对学号与姓名，账号角色由名单中的用户类型决定</p>
+      </div>
+      <el-button class="add-btn" type="primary" :icon="'Plus'" @click="openAddDialog">新增成员</el-button>
+    </div>
+
+    <!-- 筛选 -->
     <div class="toolbar">
       <el-form inline @submit.prevent>
         <el-form-item label="用户类型">
@@ -176,7 +185,6 @@ onMounted(async () => {
           <el-button @click="handleReset">重置</el-button>
         </el-form-item>
       </el-form>
-      <el-button type="primary" :icon="'Plus'" @click="openAddDialog">新增成员</el-button>
     </div>
 
     <!-- 列表 -->
@@ -293,11 +301,64 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+/* 名单页卡片与页头 */
+.roster-card {
+  border: none;
+  border-radius: 16px;
+  box-shadow: 0 12px 40px rgba(23, 37, 90, 0.08);
+}
+
+:deep(.el-card__body) {
+  padding: 24px 28px;
+}
+
+:deep(.el-dialog) {
+  border-radius: 16px;
+}
+
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+
+.page-title {
+  margin: 0 0 6px;
+  font-size: 20px;
+  font-weight: 700;
+  color: #1f2937;
+}
+
+.page-desc {
+  margin: 0;
+  font-size: 13px;
+  color: #9ca3af;
+}
+
+.add-btn {
+  border: none;
+  background: linear-gradient(135deg, #1d4ed8, #4f46e5);
+  transition: opacity 0.2s;
+}
+
+.add-btn:hover {
+  opacity: 0.9;
+}
+
 .toolbar {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  margin-bottom: 4px;
+  align-items: center;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  background: #f8fafc;
+  border-radius: 12px;
+}
+
+:deep(.el-table th.el-table__cell) {
+  background: #f8fafc;
+  color: #475569;
+  font-weight: 600;
 }
 
 .pagination {

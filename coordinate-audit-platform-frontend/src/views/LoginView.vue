@@ -29,12 +29,9 @@ async function handleSubmit() {
     const data = await login({ username: form.username, password: form.password })
     setAuth(data.access_token, data.user)
     ElMessage.success('登录成功')
-    // 登录前想去的页面优先；非管理员账号暂时没有可访问页面，提示后留在登录页
-    if (data.user.role !== 'admin') {
-      ElMessage.warning('当前账号暂无可访问的页面')
-      return
-    }
-    router.push(route.query.redirect || '/roster')
+    // 按角色跳转：管理员去名单页，学生去建队页；登录前想去的页面优先
+    const homeByRole = data.user.role === 'admin' ? '/roster' : '/team/create'
+    router.push(route.query.redirect || homeByRole)
   } catch {
     // 错误提示已在 axios 拦截器里弹出
   } finally {
@@ -120,7 +117,12 @@ async function handleSubmit() {
             登 录
           </el-button>
         </el-form>
+
         <div class="register-row">
+          <el-button link type="primary" @click="router.push({ path: '/forgot-password', query: { username: form.username } })">
+            忘记密码？
+          </el-button>
+          <span class="row-divider">|</span>
           还没有账号？
           <el-button link type="primary" @click="router.push('/register')">使用激活码注册</el-button>
         </div>
@@ -334,12 +336,16 @@ async function handleSubmit() {
   opacity: 0.9;
 }
 
-/* 注册入口与提示 */
 .register-row {
   margin-top: 14px;
   font-size: 13px;
   color: #606266;
   text-align: center;
+}
+
+.row-divider {
+  margin: 0 6px;
+  color: #dcdfe6;
 }
 
 .tips {

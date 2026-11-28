@@ -80,6 +80,8 @@ CREATE TABLE `competition`  (
   `comp_name` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '竞赛名称',
   `comp_type` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL COMMENT '竞赛类型：学科竞赛/大创项目/课程竞赛',
   `comp_desc` text CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL COMMENT '竞赛简介、申报要求',
+  `max_members` int(0) NOT NULL DEFAULT 5 COMMENT '每队最多队友数（不含队长）',
+  `max_teachers` int(0) NOT NULL DEFAULT 1 COMMENT '每队最多指导老师数',
   `start_time` datetime(0) NULL DEFAULT NULL COMMENT '申报开始时间',
   `end_time` datetime(0) NULL DEFAULT NULL COMMENT '申报截止时间',
   `review_start` datetime(0) NULL DEFAULT NULL COMMENT '评审开始时间',
@@ -197,5 +199,22 @@ CREATE TABLE `team_member`  (
   `create_time` datetime(0) NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   PRIMARY KEY (`id`) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '团队成员表' ROW_FORMAT = Dynamic;
+
+-- ----------------------------
+-- Table structure for sys_email_code
+-- ----------------------------
+DROP TABLE IF EXISTS `sys_email_code`;
+CREATE TABLE `sys_email_code`  (
+  `id` bigint(0) NOT NULL AUTO_INCREMENT COMMENT '主键',
+  `username` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '学号/工号，一人一行，重发即覆盖',
+  `code_hash` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '验证码哈希（pwdlib 处理，不存明文）',
+  `expire_time` datetime(0) NOT NULL COMMENT '过期时间（3 分钟）',
+  `attempts` int(0) NOT NULL DEFAULT 0 COMMENT '错误尝试次数，达到上限作废',
+  `last_sent_time` datetime(0) NOT NULL COMMENT '最近一次发送时间（60 秒限频）',
+  `create_time` datetime(0) NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `update_time` datetime(0) NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP(0) COMMENT '更新时间',
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `uk_username`(`username`) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '邮箱验证码表（忘记密码）' ROW_FORMAT = Dynamic;
 
 SET FOREIGN_KEY_CHECKS = 1;

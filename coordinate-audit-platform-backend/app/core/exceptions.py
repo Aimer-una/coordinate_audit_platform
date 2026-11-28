@@ -56,3 +56,11 @@ class ConflictError(ApplicationError):
     status_code = 409
     code = "CONFLICT"
     message = "资源冲突"
+
+
+class TooManyRequestsError(ApplicationError):
+    """请求过于频繁，如验证码重发限频（HTTP 429）"""
+
+    status_code = 429
+    code = "TOO_MANY_REQUESTS"
+    message = "请求过于频繁，请稍后再试"
