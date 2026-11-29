@@ -32,11 +32,11 @@ async def create_competition(db: AsyncSession, req: CompetitionCreateRequest, ad
 
 
 async def list_for_user(db: AsyncSession, role: str) -> CompetitionListResponse:
-    """比赛列表：管理员看全部，学生等其他角色只看申报期内的开放比赛"""
+    """比赛列表：管理员看全部，学生等角色看除“已结束/草稿/手动关闭”外的比赛"""
     if role == "admin":
         competitions = await repository.list_all(db)
     else:
-        competitions = await repository.list_open(db, datetime.now())
+        competitions = await repository.list_for_students(db, datetime.now())
     return CompetitionListResponse(
         total=len(competitions),
         items=[CompetitionItem.model_validate(c) for c in competitions],

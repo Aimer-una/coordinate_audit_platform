@@ -83,6 +83,19 @@ class EmailCodeSettings(EnvSettings):
     resend_seconds: int = Field(alias="EMAIL_CODE_RESEND_SECONDS", default=60)
     max_attempts: int = Field(alias="EMAIL_CODE_MAX_ATTEMPTS", default=5)
 
+class RustfsSettings(EnvSettings):
+    """RustFS 对象存储配置（申报材料文件存储，S3 兼容，客户端沿用 minio-py）"""
+    # RustFS 服务的地址:端口，部署在虚拟机上时填虚拟机的 IP
+    endpoint: str = Field(alias="RUSTFS_ENDPOINT", default="localhost:9000")
+    access_key: str = Field(alias="RUSTFS_ACCESS_KEY", default="coordinate")
+    secret_key: str = Field(alias="RUSTFS_SECRET_KEY", default="coordinate123456")
+    bucket: str = Field(alias="RUSTFS_BUCKET", default="coordinate-audit")
+    secure: bool = Field(alias="RUSTFS_SECURE", default=False)
+
+class FileSettings(EnvSettings):
+    """上传文件限制"""
+    max_size_mb: int = Field(alias="FILE_MAX_SIZE_MB", default=20)
+
 class Settings(BaseSettings):
     """全局配置入口：按模块拆分，settings.app / settings.db / settings.jwt ..."""
     app: AppSettings = Field(default_factory=AppSettings)
@@ -93,6 +106,8 @@ class Settings(BaseSettings):
     cors: CorsSettings = Field(default_factory=CorsSettings)
     smtp: SmtpSettings = Field(default_factory=SmtpSettings)
     email_code: EmailCodeSettings = Field(default_factory=EmailCodeSettings)
+    rustfs: RustfsSettings = Field(default_factory=RustfsSettings)
+    file: FileSettings = Field(default_factory=FileSettings)
 
 
 settings = Settings()

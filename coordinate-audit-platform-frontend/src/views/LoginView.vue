@@ -29,8 +29,8 @@ async function handleSubmit() {
     const data = await login({ username: form.username, password: form.password })
     setAuth(data.access_token, data.user)
     ElMessage.success('登录成功')
-    // 按角色跳转：管理员去名单页，学生去建队页；登录前想去的页面优先
-    const homeByRole = data.user.role === 'admin' ? '/roster' : '/team/create'
+    // 按角色跳转：管理员去名单页，学生去比赛列表页；登录前想去的页面优先
+    const homeByRole = data.user.role === 'admin' ? '/roster' : '/student/competitions'
     router.push(route.query.redirect || homeByRole)
   } catch {
     // 错误提示已在 axios 拦截器里弹出

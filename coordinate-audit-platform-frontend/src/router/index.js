@@ -42,11 +42,17 @@ const router = createRouter({
       ],
     },
     {
-      path: '/team',
+      path: '/student',
       component: StudentLayout,
       children: [
         {
-          path: 'create',
+          path: 'competitions',
+          name: 'studentCompetitions',
+          component: () => import('@/views/CompetitionListView.vue'),
+          meta: { title: '比赛列表', requiresAuth: true, roles: ['student'] },
+        },
+        {
+          path: 'team/create',
           name: 'teamCreate',
           component: () => import('@/views/TeamCreateView.vue'),
           meta: { title: '创建队伍', requiresAuth: true, roles: ['student'] },

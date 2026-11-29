@@ -27,19 +27,20 @@ async def list_all(db: AsyncSession) -> list[Competition]:
     return list(result.scalars().all())
 
 
-async def list_open(db: AsyncSession, now: datetime) -> list[Competition]:
-    """学生视角：申报期内的比赛（状态 open，且当前时间在申报起止范围内，时间为空视为不限制）。
+async def list_for_students(db: AsyncSession, now: datetime) -> list[Competition]:
+    """学生视角：除“已结束/草稿/手动关闭”外的比赛都可见（未开始/报名中/待评审/评审中）。
 
-    排序按申报截止时间升序、无截止时间的排后面（用 IS NULL 布尔排序模拟，
-    MySQL 不支持 NULLS LAST 语法）。
+    “已结束”用评审截止时间判定：review_end 过了就是结束（没填评审时间则不受此限）；
+    草稿和手动关闭由 status 排除。排序按申报截止时间升序、无截止时间的排后面
+    （用 IS NULL 布尔排序模拟，MySQL 不支持 NULLS LAST 语法）。
     """
     result = await db.execute(
         select(Competition)
         .where(
             Competition.is_deleted == 0,
-            Competition.status == "open",
-            (Competition.start_time.is_(None)) | (Competition.start_time <= now),
-            (Competition.end_time.is_(None)) | (Competition.end_time >= now),
+            # 草稿未发布、手动关闭的比赛不出现；创建接口只允许 draft/open，这里显式排除更稳
+            Competition.status.not_in(["draft", "closed"]),
+            (Competition.review_end.is_(None)) | (Competition.review_end >= now),
         )
         .order_by(Competition.end_time.is_(None).asc(), Competition.end_time.asc())
     )

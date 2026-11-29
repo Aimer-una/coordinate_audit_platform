@@ -1,3 +1,4 @@
+import logging
 import sys
 from contextlib import asynccontextmanager
 
@@ -5,20 +6,30 @@ import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
+from app.core import storage
 from app.core.config import settings
 from app.core.exceptions import ApplicationError
+from app.modules.apply_file_version.router import router as file_router
 from app.modules.apply_team.router import router as team_router
 from app.modules.competition.router import router as competition_router
 from app.modules.sys_roster.router import router as roster_router
 from app.modules.sys_user.router import router as user_router
 from app.modules.sys_user.service import bootstrap_admin
 
+logger = logging.getLogger(__name__)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # 启动时确保存在管理员账号（开发环境引导逻辑，详见 sys_user/service.py）
     await bootstrap_admin()
+    # 确保 MinIO 桶存在（文件上传依赖它；连不上不阻塞启动，只在上传时报错）
+    try:
+        await run_in_threadpool(storage.ensure_bucket)
+    except Exception as exc:  # noqa: BLE001 - 启动时存储不可用只警告，应用照常起来
+        logger.warning("RustFS 连接失败（%s），文件上传将不可用；请检查 RUSTFS_ 配置和 RustFS 服务", exc)
     yield
 
 
@@ -50,6 +61,7 @@ app.include_router(user_router)
 app.include_router(roster_router)
 app.include_router(competition_router)
 app.include_router(team_router)
+app.include_router(file_router)
 
 if __name__ == "__main__":
     uvicorn.run(
