@@ -39,7 +39,7 @@ CREATE TABLE `apply_file_version`  (
 DROP TABLE IF EXISTS `apply_team`;
 CREATE TABLE `apply_team`  (
   `id` bigint(0) NOT NULL AUTO_INCREMENT COMMENT '主键',
-  `comp_id` bigint(0) NOT NULL COMMENT '所属竞赛id',
+  `comp_id` bigint(0) NULL DEFAULT NULL COMMENT '所属竞赛id，可空（未关联比赛时为空）',
   `team_name` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '项目/团队名称',
   `project_intro` text CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL COMMENT '项目简介摘要',
   `leader_user_id` bigint(0) NOT NULL COMMENT '队长学生id',

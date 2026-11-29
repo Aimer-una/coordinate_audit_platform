@@ -11,7 +11,9 @@ class ApplyTeam(Base, CreateAtMixin, UpdateAtMixin):
     __table_args__ = {"comment": "申报团队项目表"}
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, comment="主键")
-    comp_id: Mapped[int] = mapped_column(BigInteger, comment="所属竞赛id")
+    comp_id: Mapped[int | None] = mapped_column(
+        BigInteger, comment="所属竞赛id，可空（未关联比赛时为空）"
+    )
     team_name: Mapped[str] = mapped_column(String(100), comment="项目/团队名称")
     project_intro: Mapped[str | None] = mapped_column(Text, comment="项目简介摘要")
     leader_user_id: Mapped[int] = mapped_column(BigInteger, comment="队长学生id")

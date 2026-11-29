@@ -27,3 +27,24 @@ class TeamCreateResponse(BaseModel):
     comp_id: int | None
     apply_status: str
     members: list[TeamMemberItem]
+
+
+class MyTeamMemberItem(BaseModel):
+    """我的队伍-成员条目"""
+
+    user_id: int
+    real_name: str
+    member_role: str
+
+
+class MyTeamItem(BaseModel):
+    """我的队伍：所属队伍 + 我的身份 + 成员名单 + 关联比赛信息"""
+
+    id: int
+    team_name: str
+    apply_status: str
+    my_role: str
+    comp_id: int | None
+    comp_name: str | None
+    comp_phase: str | None
+    members: list[MyTeamMemberItem]

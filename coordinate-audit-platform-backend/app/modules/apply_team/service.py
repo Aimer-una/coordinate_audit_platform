@@ -1,9 +1,13 @@
+import logging
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import BadRequestError, ForbiddenError, NotFoundError
 from app.modules.apply_team import repository
 from app.modules.apply_team.models import ApplyTeam
 from app.modules.apply_team.schemas import (
+    MyTeamItem,
+    MyTeamMemberItem,
     TeamCreateRequest,
     TeamCreateResponse,
     TeamMemberItem,
@@ -11,6 +15,9 @@ from app.modules.apply_team.schemas import (
 from app.modules.competition import repository as competition_repository
 from app.modules.sys_user import repository as user_repository
 from app.modules.sys_user.models import SysUser
+from app.modules.team_member import repository as team_member_repository
+
+logger = logging.getLogger(__name__)
 
 
 async def create_team(db: AsyncSession, user: SysUser, req: TeamCreateRequest) -> TeamCreateResponse:
@@ -42,6 +49,13 @@ async def create_team(db: AsyncSession, user: SysUser, req: TeamCreateRequest) -
             raise BadRequestError(f"该比赛每队最多 {competition.max_members} 名队友")
         if len(teacher_ids) > competition.max_teachers:
             raise BadRequestError(f"该比赛最多 {competition.max_teachers} 名指导老师")
+        # 同一比赛每人只能报一支队伍（队长和队友都算；指导老师不限，可带同赛多队）
+        applied_ids = await repository.get_student_user_ids_by_comp(db, req.comp_id)
+        conflict_ids = {user.id, *member_ids} & applied_ids
+        if conflict_ids:
+            conflicted = await user_repository.get_by_ids(db, list(conflict_ids))
+            names = "、".join(f"{u.real_name}（{u.username}）" for u in conflicted)
+            raise BadRequestError(f"{names} 已报名过该比赛，同一比赛每人只能有一支队伍")
 
     # 队友校验：必须都是正常状态的学生账号
     members = await user_repository.get_by_ids(db, member_ids)
@@ -84,3 +98,46 @@ async def create_team(db: AsyncSession, user: SysUser, req: TeamCreateRequest) -
             for uid, role in member_specs
         ],
     )
+
+
+async def list_my_teams(db: AsyncSession, user: SysUser) -> list[MyTeamItem]:
+    """当前登录用户所属的全部队伍：队长/队员/指导老师三种身份都会返回"""
+    pairs = await repository.list_by_user(db, user.id)
+    if not pairs:
+        return []
+
+    # 一次查齐所有涉及的用户名
+    members_by_team: dict[int, list] = {}
+    all_user_ids = {user.id}
+    comp_ids: list[int] = []
+    for team, _role in pairs:
+        members_by_team[team.id] = await repository.list_members_by_team(db, team.id)
+        all_user_ids.update(m.user_id for m in members_by_team[team.id])
+        if team.comp_id:
+            comp_ids.append(team.comp_id)
+    users = {u.id: u.real_name for u in await user_repository.get_by_ids(db, list(all_user_ids))}
+
+    items: list[MyTeamItem] = []
+    for team, my_role in pairs:
+        members = members_by_team[team.id]
+        comp = (await competition_repository.get_by_id(db, team.comp_id)) if team.comp_id else None
+        items.append(
+            MyTeamItem(
+                id=team.id,
+                team_name=team.team_name,
+                apply_status=team.apply_status,
+                my_role=my_role,
+                comp_id=team.comp_id,
+                comp_name=comp.comp_name if comp is not None else None,
+                comp_phase=comp.phase if comp is not None else None,
+                members=[
+                    MyTeamMemberItem(
+                        user_id=m.user_id,
+                        real_name=users.get(m.user_id, "未知用户"),
+                        member_role=m.member_role,
+                    )
+                    for m in members
+                ],
+            )
+        )
+    return items
