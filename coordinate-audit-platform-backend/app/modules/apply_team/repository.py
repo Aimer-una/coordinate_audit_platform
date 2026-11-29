@@ -5,6 +5,28 @@ from app.modules.apply_team.models import ApplyTeam
 from app.modules.team_member.models import TeamMember
 
 
+async def get_by_id(db: AsyncSession, team_id: int) -> ApplyTeam | None:
+    return await db.get(ApplyTeam, team_id)
+
+
+async def get_my_team_for_comp(
+    db: AsyncSession, user_id: int, comp_id: int
+) -> tuple[ApplyTeam, str] | None:
+    """查询用户在某比赛下的队伍和身份（一个比赛最多一支队伍），没有则 None"""
+    result = await db.execute(
+        select(ApplyTeam, TeamMember.member_role)
+        .join(TeamMember, TeamMember.team_id == ApplyTeam.id)
+        .where(
+            ApplyTeam.comp_id == comp_id,
+            TeamMember.user_id == user_id,
+            TeamMember.is_deleted == 0,
+            ApplyTeam.is_deleted == 0,
+        )
+    )
+    row = result.first()
+    return (row[0], row[1]) if row else None
+
+
 async def get_student_user_ids_by_comp(db: AsyncSession, comp_id: int) -> set[int]:
     """某比赛下所有队伍的学生成员（队长+队员）用户 id 集合。
 

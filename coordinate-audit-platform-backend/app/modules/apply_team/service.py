@@ -1,17 +1,34 @@
 import logging
+import uuid
+from pathlib import PurePosixPath
+from urllib.parse import quote
 
+from fastapi import Response, UploadFile
+from sqlalchemy import update
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import storage
+from app.core.config import settings
 from app.core.exceptions import BadRequestError, ForbiddenError, NotFoundError
+from app.modules.apply_file_version import repository as version_repository
+from app.modules.apply_file_version.models import ApplyFileVersion
+from app.modules.apply_file_version.service import ALLOWED_EXTS
 from app.modules.apply_team import repository
 from app.modules.apply_team.models import ApplyTeam
 from app.modules.apply_team.schemas import (
+    ApplicationShenbaoItem,
+    ApplicationTeamItem,
+    ApplicationView,
+    ApplicationZuozhengItem,
     MyTeamItem,
     MyTeamMemberItem,
     TeamCreateRequest,
     TeamCreateResponse,
     TeamMemberItem,
 )
+from app.modules.attachment import repository as attachment_repository
+from app.modules.attachment.models import Attachment
 from app.modules.competition import repository as competition_repository
 from app.modules.sys_user import repository as user_repository
 from app.modules.sys_user.models import SysUser
@@ -141,3 +158,316 @@ async def list_my_teams(db: AsyncSession, user: SysUser) -> list[MyTeamItem]:
             )
         )
     return items
+
+
+async def get_application(db: AsyncSession, user: SysUser, comp_id: int) -> ApplicationView:
+    """比赛申报页聚合视图：比赛信息 + 我在该比赛的队伍（若有）+ 当前申报书。
+
+    学生不可见未发布/手动关闭/已结束的比赛（与比赛列表的过滤口径一致）。
+    """
+    comp = await competition_repository.get_by_id(db, comp_id)
+    if user.role != "admin":
+        if (
+            comp is None
+            or comp.is_deleted == 1
+            or comp.status in ("draft", "closed")
+            or comp.phase == "已结束"
+        ):
+            raise NotFoundError("比赛不存在或已结束")
+    elif comp is None or comp.is_deleted == 1:
+        raise NotFoundError("比赛项目不存在")
+
+    pair = await repository.get_my_team_for_comp(db, user.id, comp_id)
+    team, my_role = pair if pair else (None, None)
+
+    members: list[MyTeamMemberItem] = []
+    team_item = None
+    shenbao_item = None
+    zuozheng_items: list[ApplicationZuozhengItem] = []
+    if team is not None:
+        member_rows = await repository.list_members_by_team(db, team.id)
+        user_ids = list({m.user_id for m in member_rows} | {user.id})
+        users = {u.id: u.real_name for u in await user_repository.get_by_ids(db, user_ids)}
+        members = [
+            MyTeamMemberItem(
+                user_id=m.user_id, real_name=users.get(m.user_id, "未知用户"), member_role=m.member_role
+            )
+            for m in member_rows
+        ]
+        team_item = ApplicationTeamItem(
+            id=team.id,
+            team_name=team.team_name,
+            apply_status=team.apply_status,
+            my_role=my_role,
+            my_user_id=user.id,
+            members=members,
+        )
+        shenbao = await attachment_repository.get_current_shenbao(db, team.id)
+        if shenbao is not None:
+            version = await version_repository.get_by_id(db, shenbao.version_id)
+            shenbao_item = ApplicationShenbaoItem(
+                attachment_id=shenbao.id,
+                file_name=shenbao.file_name,
+                file_size=shenbao.file_size,
+                version_no=version.version_no if version else "",
+                create_time=shenbao.create_time,
+            )
+        zuozheng_rows = await attachment_repository.list_current_zuozheng(db, team.id)
+        zuozheng_items = [
+            ApplicationZuozhengItem(
+                attachment_id=a.id,
+                file_name=a.file_name,
+                file_size=a.file_size,
+                file_type=a.file_type,
+                create_time=a.create_time,
+            )
+            for a in zuozheng_rows
+        ]
+    return ApplicationView(
+        comp_id=comp_id,
+        comp_name=comp.comp_name,
+        comp_phase=comp.phase,
+        team=team_item,
+        shenbao=shenbao_item,
+        zuozheng=zuozheng_items,
+    )
+
+
+async def _ensure_leader_in_apply_phase(db: AsyncSession, user: SysUser, team_id: int) -> ApplyTeam:
+    """上传/删除材料的公共校验：队伍存在 → 仅队长（管理员放行）→ 已关联比赛且处于报名中"""
+    team = await repository.get_by_id(db, team_id)
+    if team is None or team.is_deleted == 1:
+        raise NotFoundError("队伍不存在")
+    if user.role != "admin":
+        role = await team_member_repository.get_role(db, team_id, user.id)
+        if role is None:
+            raise ForbiddenError("你不在这个队伍中")
+        if role != "leader":
+            raise ForbiddenError("只有队长可以修改申报材料")
+    if team.comp_id is None:
+        raise BadRequestError("该队伍还没有关联比赛项目，不能上传申报材料")
+    comp = await competition_repository.get_by_id(db, team.comp_id)
+    if (
+        comp is None
+        or comp.is_deleted == 1
+        or comp.status in ("draft", "closed")
+        or comp.phase != "报名中"
+    ):
+        raise BadRequestError("该比赛已过申报期，不能上传或修改申报材料")
+    return team
+
+
+async def _validate_upload_file(file: UploadFile) -> tuple[str, str, bytes]:
+    """公共文件校验：类型白名单 + 大小上限，返回 (file_type, content_type, data)"""
+    ext = PurePosixPath(file.filename or "").suffix.lower()
+    if ext not in ALLOWED_EXTS:
+        raise BadRequestError("不支持的文件类型，仅支持 pdf / doc / docx / jpg / png")
+    file_type, content_type = ALLOWED_EXTS[ext]
+    max_bytes = settings.file.max_size_mb * 1024 * 1024
+    if file.size is not None and file.size > max_bytes:
+        raise BadRequestError(f"文件大小超过 {settings.file.max_size_mb}MB 上限")
+    data = await file.read()
+    if len(data) > max_bytes:
+        raise BadRequestError(f"文件大小超过 {settings.file.max_size_mb}MB 上限")
+    return file_type, content_type, data
+
+
+async def upload_shenbao(db: AsyncSession, user: SysUser, team_id: int, file: UploadFile) -> ApplicationView:
+    """队长上传申报书：新版本 + 附件(tag=申报书) + 队伍状态 draft → submitted。
+
+    约束：仅队长；比赛须处于报名中；当前状态必须是草稿（重复上传先删再传）。
+    """
+    team = await repository.get_by_id(db, team_id)
+    if team is None or team.is_deleted == 1:
+        raise NotFoundError("队伍不存在")
+    if user.role != "admin":
+        role = await team_member_repository.get_role(db, team_id, user.id)
+        if role is None:
+            raise ForbiddenError("你不在这个队伍中")
+        if role != "leader":
+            raise ForbiddenError("只有队长可以上传申报书")
+
+    if team.comp_id is None:
+        raise BadRequestError("该队伍还没有关联比赛项目，不能上传申报书")
+    comp = await competition_repository.get_by_id(db, team.comp_id)
+    if comp is None or comp.is_deleted == 1 or comp.status in ("draft", "closed") or comp.phase == "已结束":
+        raise BadRequestError("该比赛已过申报期，不能上传或修改申报书")
+    if comp.phase != "报名中":
+        raise BadRequestError("该比赛已过申报期，不能上传或修改申报书")
+    if team.apply_status != "draft":
+        raise BadRequestError("申报已提交，请先删除现有申报书再重新上传")
+
+    ext = PurePosixPath(file.filename or "").suffix.lower()
+    if ext not in ALLOWED_EXTS:
+        raise BadRequestError("不支持的文件类型，仅支持 pdf / doc / docx / jpg / png")
+    file_type, content_type = ALLOWED_EXTS[ext]
+    max_bytes = settings.file.max_size_mb * 1024 * 1024
+    if file.size is not None and file.size > max_bytes:
+        raise BadRequestError(f"文件大小超过 {settings.file.max_size_mb}MB 上限")
+    data = await file.read()
+    if len(data) > max_bytes:
+        raise BadRequestError(f"文件大小超过 {settings.file.max_size_mb}MB 上限")
+
+    # 每次上传申报书 = 一次新的申报提交：新版本 + 附件(tag=申报书) + 状态流转，一个事务
+    count = await version_repository.count_by_team(db, team.id)
+    await db.execute(
+        update(ApplyFileVersion).where(ApplyFileVersion.team_id == team.id).values(is_latest=0)
+    )
+    version = ApplyFileVersion(
+        team_id=team.id,
+        version_no=f"v{count + 1}",
+        upload_user_id=user.id,
+        remark="提交申报书",
+        is_latest=1,
+    )
+    db.add(version)
+    await db.flush()
+    key = f"attachments/{version.id}/{uuid.uuid4().hex}{ext}"
+    await run_in_threadpool(storage.put_object, key, data, content_type)
+    db.add(
+        Attachment(
+            version_id=version.id,
+            file_name=file.filename,
+            file_path=key,
+            file_type=file_type,
+            file_size=len(data),
+            tag="申报书",
+        )
+    )
+    team.apply_status = "submitted"
+    await db.commit()
+    logger.info("队伍 %d 提交申报书（版本 v%d），状态 → submitted", team.id, count + 1)
+    return await get_application(db, user, team.comp_id)
+
+
+async def delete_shenbao(db: AsyncSession, user: SysUser, team_id: int) -> ApplicationView:
+    """队长删除申报书：软删除附件（MinIO 对象保留可恢复），队伍状态 submitted → draft"""
+    team = await repository.get_by_id(db, team_id)
+    if team is None or team.is_deleted == 1:
+        raise NotFoundError("队伍不存在")
+    if user.role != "admin":
+        role = await team_member_repository.get_role(db, team_id, user.id)
+        if role is None:
+            raise ForbiddenError("你不在这个队伍中")
+        if role != "leader":
+            raise ForbiddenError("只有队长可以删除申报书")
+
+    if team.apply_status != "submitted":
+        raise BadRequestError("当前没有已提交的申报书")
+    shenbao = await attachment_repository.get_current_shenbao(db, team.id)
+    if shenbao is None:
+        raise BadRequestError("当前没有已提交的申报书")
+    await attachment_repository.soft_delete(db, shenbao)
+    team.apply_status = "draft"
+    await db.commit()
+    logger.info("队伍 %d 的申报书已删除，状态 → draft", team.id)
+    return await get_application(db, user, team.comp_id)
+
+
+async def download_shenbao(db: AsyncSession, user: SysUser, team_id: int) -> Response:
+    """下载当前申报书（队长/队友/指导老师都可下载）"""
+    team = await repository.get_by_id(db, team_id)
+    if team is None or team.is_deleted == 1:
+        raise NotFoundError("队伍不存在")
+    if user.role != "admin":
+        role = await team_member_repository.get_role(db, team_id, user.id)
+        if role is None:
+            raise ForbiddenError("你不在这个队伍中")
+    shenbao = await attachment_repository.get_current_shenbao(db, team.id)
+    if shenbao is None:
+        raise NotFoundError("还没有上传申报书")
+    data = await run_in_threadpool(storage.get_object_bytes, shenbao.file_path)
+    content_type = next(
+        (ct for label, ct in ALLOWED_EXTS.values() if label == shenbao.file_type),
+        "application/octet-stream",
+    )
+    headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(shenbao.file_name)}"}
+    return Response(content=data, media_type=content_type, headers=headers)
+
+
+async def upload_zuozheng(
+    db: AsyncSession, user: SysUser, team_id: int, files: list[UploadFile]
+) -> ApplicationView:
+    """队长上传佐证材料（可多个）：挂到当前最新版本下（没有版本则先建 v1）。
+
+    佐证材料不影响队伍申报状态，随时可在报名期内增删。
+    """
+    team = await _ensure_leader_in_apply_phase(db, user, team_id)
+    if not files:
+        raise BadRequestError("请至少选择一个佐证材料文件")
+
+    version = await attachment_repository.get_latest_version(db, team.id)
+    if version is None:
+        count = await version_repository.count_by_team(db, team.id)
+        version = ApplyFileVersion(
+            team_id=team.id,
+            version_no=f"v{count + 1}",
+            upload_user_id=user.id,
+            remark="首次上传材料",
+            is_latest=1,
+        )
+        db.add(version)
+        await db.flush()
+
+    added = 0
+    for file in files:
+        file_type, content_type, data = await _validate_upload_file(file)
+        ext = PurePosixPath(file.filename or "").suffix.lower()
+        key = f"attachments/{version.id}/{uuid.uuid4().hex}{ext}"
+        await run_in_threadpool(storage.put_object, key, data, content_type)
+        db.add(
+            Attachment(
+                version_id=version.id,
+                file_name=file.filename,
+                file_path=key,
+                file_type=file_type,
+                file_size=len(data),
+                tag="佐证材料",
+            )
+        )
+        added += 1
+    await db.commit()
+    logger.info("队伍 %d 上传 %d 份佐证材料到版本 %s", team.id, added, version.version_no)
+    return await get_application(db, user, team.comp_id)
+
+
+async def delete_zuozheng(db: AsyncSession, user: SysUser, team_id: int, attachment_id: int) -> ApplicationView:
+    """队长删除一份佐证材料（软删除，RustFS 对象保留可恢复）"""
+    team = await _ensure_leader_in_apply_phase(db, user, team_id)
+    att = await attachment_repository.get_by_id(db, attachment_id)
+    if (
+        att is None
+        or att.is_deleted == 1
+        or att.tag != "佐证材料"
+    ):
+        raise NotFoundError("佐证材料不存在")
+    version = await version_repository.get_by_id(db, att.version_id)
+    if version is None or version.team_id != team.id:
+        raise NotFoundError("佐证材料不存在")
+    await attachment_repository.soft_delete(db, att)
+    logger.info("队伍 %d 删除佐证材料 %d（%s）", team.id, att.id, att.file_name)
+    return await get_application(db, user, team.comp_id)
+
+
+async def download_attachment_by_id(db: AsyncSession, user: SysUser, team_id: int, attachment_id: int) -> Response:
+    """下载队伍的一份附件（队长/队友/指导老师都可下载）"""
+    team = await repository.get_by_id(db, team_id)
+    if team is None or team.is_deleted == 1:
+        raise NotFoundError("队伍不存在")
+    if user.role != "admin":
+        role = await team_member_repository.get_role(db, team_id, user.id)
+        if role is None:
+            raise ForbiddenError("你不在这个队伍中")
+    att = await attachment_repository.get_by_id(db, attachment_id)
+    if att is None or att.is_deleted == 1:
+        raise NotFoundError("附件不存在")
+    version = await version_repository.get_by_id(db, att.version_id)
+    if version is None or version.team_id != team.id:
+        raise NotFoundError("附件不存在")
+    data = await run_in_threadpool(storage.get_object_bytes, att.file_path)
+    content_type = next(
+        (ct for label, ct in ALLOWED_EXTS.values() if label == att.file_type),
+        "application/octet-stream",
+    )
+    headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(att.file_name)}"}
+    return Response(content=data, media_type=content_type, headers=headers)

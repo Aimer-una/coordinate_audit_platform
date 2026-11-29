@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from pydantic import BaseModel, Field
 
 
@@ -48,3 +50,45 @@ class MyTeamItem(BaseModel):
     comp_name: str | None
     comp_phase: str | None
     members: list[MyTeamMemberItem]
+
+
+class ApplicationShenbaoItem(BaseModel):
+    """当前申报书（最新版本下 tag=申报书 的有效附件）"""
+
+    attachment_id: int
+    file_name: str
+    file_size: int
+    version_no: str
+    create_time: datetime
+
+
+class ApplicationZuozhengItem(BaseModel):
+    """佐证材料条目（当前版本下 tag=佐证材料 的有效附件）"""
+
+    attachment_id: int
+    file_name: str
+    file_size: int
+    file_type: str
+    create_time: datetime
+
+
+class ApplicationTeamItem(BaseModel):
+    """申报页-队伍信息（含我的身份与成员名单）"""
+
+    id: int
+    team_name: str
+    apply_status: str
+    my_role: str
+    my_user_id: int
+    members: list[MyTeamMemberItem]
+
+
+class ApplicationView(BaseModel):
+    """比赛申报页聚合视图：比赛信息 + 我的队伍 + 当前申报书 + 佐证材料"""
+
+    comp_id: int
+    comp_name: str
+    comp_phase: str
+    team: ApplicationTeamItem | None
+    shenbao: ApplicationShenbaoItem | None
+    zuozheng: list[ApplicationZuozhengItem]

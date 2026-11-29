@@ -63,6 +63,12 @@ const router = createRouter({
           component: () => import('@/views/TeamCreateView.vue'),
           meta: { title: '创建队伍', requiresAuth: true, roles: ['student'] },
         },
+        {
+          path: 'competitions/:compId/application',
+          name: 'applicationDetail',
+          component: () => import('@/views/ApplicationDetailView.vue'),
+          meta: { title: '比赛详情与申报', requiresAuth: true, roles: ['student'] },
+        },
       ],
     },
     { path: '/:pathMatch(.*)*', redirect: '/roster' },
