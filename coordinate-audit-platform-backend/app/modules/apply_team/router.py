@@ -5,6 +5,8 @@ from app.modules.apply_team import service
 from app.modules.apply_team.schemas import (
     ApplicationView,
     MyTeamItem,
+    ReviewRejectRequest,
+    TeacherTeamItem,
     TeamCreateRequest,
     TeamCreateResponse,
 )
@@ -29,6 +31,35 @@ async def list_my_teams(db: DB, user: CurrentUser):
 async def get_application(db: DB, user: CurrentUser, comp_id: int):
     """比赛申报页聚合视图：比赛信息 + 我在该比赛的队伍 + 当前申报书"""
     return await service.get_application(db, user, comp_id)
+
+
+@router.get("/teaching", response_model=list[TeacherTeamItem])
+async def list_teacher_teams(db: DB, user: CurrentUser, status: str | None = None):
+    """指导老师视角：我指导的全部队伍（status 可选，submitted 即待审核）"""
+    return await service.list_teacher_teams(db, user, status)
+
+
+@router.get("/{team_id}/review", response_model=TeacherTeamItem)
+async def get_review_detail(team_id: int, db: DB, user: CurrentUser):
+    """指导老师查看某支队伍的审核详情（成员/申报书/驳回理由）"""
+    return await service.get_review_detail(db, user, team_id)
+
+
+@router.post("/{team_id}/review/approve", response_model=TeacherTeamItem)
+async def approve_application(team_id: int, db: DB, user: CurrentUser):
+    """指导老师通过申报：队伍状态 submitted → teacher_pass"""
+    return await service.approve_application(db, user, team_id)
+
+
+@router.post("/{team_id}/review/reject", response_model=TeacherTeamItem)
+async def reject_application(
+    team_id: int,
+    db: DB,
+    user: CurrentUser,
+    req: ReviewRejectRequest,
+):
+    """指导老师驳回申报：队伍状态 submitted → teacher_reject，记录驳回理由"""
+    return await service.reject_application(db, user, team_id, req.reject_reason)
 
 
 @router.post("/{team_id}/application/document", response_model=ApplicationView)

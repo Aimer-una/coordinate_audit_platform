@@ -4,7 +4,7 @@ from pathlib import PurePosixPath
 from urllib.parse import quote
 
 from fastapi import Response, UploadFile
-from sqlalchemy import update
+from sqlalchemy import select, update
 from starlette.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,6 +21,8 @@ from app.modules.apply_team.schemas import (
     ApplicationTeamItem,
     ApplicationView,
     ApplicationZuozhengItem,
+    TeacherTeamItem,
+    TeacherTeamShenbaoItem,
     MyTeamItem,
     MyTeamMemberItem,
     TeamCreateRequest,
@@ -33,6 +35,7 @@ from app.modules.competition import repository as competition_repository
 from app.modules.sys_user import repository as user_repository
 from app.modules.sys_user.models import SysUser
 from app.modules.team_member import repository as team_member_repository
+from app.modules.team_member.models import TeamMember
 
 logger = logging.getLogger(__name__)
 
@@ -200,6 +203,7 @@ async def get_application(db: AsyncSession, user: SysUser, comp_id: int) -> Appl
             apply_status=team.apply_status,
             my_role=my_role,
             my_user_id=user.id,
+            reject_reason=team.reject_reason,
             members=members,
         )
         shenbao = await attachment_repository.get_current_shenbao(db, team.id)
@@ -294,8 +298,11 @@ async def upload_shenbao(db: AsyncSession, user: SysUser, team_id: int, file: Up
         raise BadRequestError("该比赛已过申报期，不能上传或修改申报书")
     if comp.phase != "报名中":
         raise BadRequestError("该比赛已过申报期，不能上传或修改申报书")
-    if team.apply_status != "draft":
+    # 草稿可上传；被驳回后可直接重新上传（新提交会让老师审核列表重新出现）
+    if team.apply_status == "submitted":
         raise BadRequestError("申报已提交，请先删除现有申报书再重新上传")
+    if team.apply_status not in ("draft", "teacher_reject"):
+        raise BadRequestError("当前状态不允许修改申报材料")
 
     ext = PurePosixPath(file.filename or "").suffix.lower()
     if ext not in ALLOWED_EXTS:
@@ -335,6 +342,7 @@ async def upload_shenbao(db: AsyncSession, user: SysUser, team_id: int, file: Up
         )
     )
     team.apply_status = "submitted"
+    team.reject_reason = None  # 重新提交后清除上一次的驳回理由
     await db.commit()
     logger.info("队伍 %d 提交申报书（版本 v%d），状态 → submitted", team.id, count + 1)
     return await get_application(db, user, team.comp_id)
@@ -352,13 +360,14 @@ async def delete_shenbao(db: AsyncSession, user: SysUser, team_id: int) -> Appli
         if role != "leader":
             raise ForbiddenError("只有队长可以删除申报书")
 
-    if team.apply_status != "submitted":
-        raise BadRequestError("当前没有已提交的申报书")
+    if team.apply_status not in ("submitted", "teacher_reject"):
+        raise BadRequestError("当前没有可删除的申报书")
     shenbao = await attachment_repository.get_current_shenbao(db, team.id)
     if shenbao is None:
-        raise BadRequestError("当前没有已提交的申报书")
+        raise BadRequestError("当前没有可删除的申报书")
     await attachment_repository.soft_delete(db, shenbao)
     team.apply_status = "draft"
+    team.reject_reason = None
     await db.commit()
     logger.info("队伍 %d 的申报书已删除，状态 → draft", team.id)
     return await get_application(db, user, team.comp_id)
@@ -471,3 +480,117 @@ async def download_attachment_by_id(db: AsyncSession, user: SysUser, team_id: in
     )
     headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(att.file_name)}"}
     return Response(content=data, media_type=content_type, headers=headers)
+
+
+async def _teacher_team_item(db: AsyncSession, team: ApplyTeam) -> TeacherTeamItem:
+    """组装老师视角的队伍信息（含成员、关联比赛、当前申报书、驳回理由）"""
+    comp = (await competition_repository.get_by_id(db, team.comp_id)) if team.comp_id else None
+    member_rows = await repository.list_members_by_team(db, team.id)
+    user_ids = list({m.user_id for m in member_rows} | {team.leader_user_id})
+    users = {u.id: u.real_name for u in await user_repository.get_by_ids(db, user_ids)}
+    members = [
+        MyTeamMemberItem(
+            user_id=m.user_id, real_name=users.get(m.user_id, "未知用户"), member_role=m.member_role
+        )
+        for m in member_rows
+    ]
+    shenbao = await attachment_repository.get_current_shenbao(db, team.id)
+    shenbao_item = None
+    if shenbao is not None:
+        version = await version_repository.get_by_id(db, shenbao.version_id)
+        shenbao_item = TeacherTeamShenbaoItem(
+            attachment_id=shenbao.id,
+            file_name=shenbao.file_name,
+            file_size=shenbao.file_size,
+            version_no=version.version_no if version else "",
+        )
+    return TeacherTeamItem(
+        id=team.id,
+        team_name=team.team_name,
+        apply_status=team.apply_status,
+        reject_reason=team.reject_reason,
+        comp_id=team.comp_id or 0,
+        comp_name=comp.comp_name if comp is not None else "未关联比赛",
+        comp_phase=comp.phase if comp is not None else "未知",
+        members=members,
+        shenbao=shenbao_item,
+        create_time=team.create_time,
+    )
+
+
+async def list_teacher_teams(db: AsyncSession, user: SysUser, status: str | None) -> list[TeacherTeamItem]:
+    """指导老师视角：我指导的全部队伍（可按申报状态过滤，submitted 即待审核）"""
+    if user.role not in ("teacher", "admin"):
+        raise ForbiddenError("只有指导老师可以访问")
+    result = await db.execute(
+        select(ApplyTeam)
+        .join(TeamMember, TeamMember.team_id == ApplyTeam.id)
+        .where(
+            TeamMember.user_id == user.id,
+            TeamMember.member_role == "teacher",
+            TeamMember.is_deleted == 0,
+            ApplyTeam.is_deleted == 0,
+        )
+        .order_by(ApplyTeam.id.desc())
+    )
+    teams = list(result.scalars().all())
+    if status:
+        teams = [t for t in teams if t.apply_status == status]
+    return [await _teacher_team_item(db, t) for t in teams]
+
+
+async def get_review_detail(db: AsyncSession, user: SysUser, team_id: int) -> TeacherTeamItem:
+    """老师查看某支指导队伍的审核详情（成员/申报书/驳回理由）"""
+    from app.modules.team_member import repository as team_member_repository
+
+    team = await repository.get_by_id(db, team_id)
+    if team is None or team.is_deleted == 1:
+        raise NotFoundError("队伍不存在")
+    if user.role != "admin":
+        role = await team_member_repository.get_role(db, team_id, user.id)
+        if role is None:
+            raise ForbiddenError("你不在这个队伍中")
+        if role != "teacher":
+            raise ForbiddenError("只有该队伍的指导老师可以查看审核详情")
+    return await _teacher_team_item(db, team)
+
+
+async def approve_application(db: AsyncSession, user: SysUser, team_id: int) -> TeacherTeamItem:
+    """指导老师通过申报：队伍状态 submitted → teacher_pass"""
+    from app.modules.team_member import repository as team_member_repository
+
+    team = await repository.get_by_id(db, team_id)
+    if team is None or team.is_deleted == 1:
+        raise NotFoundError("队伍不存在")
+    if user.role != "admin":
+        role = await team_member_repository.get_role(db, team_id, user.id)
+        if role is None or role != "teacher":
+            raise ForbiddenError("只有该队伍的指导老师可以审核")
+    if team.apply_status != "submitted":
+        raise BadRequestError("该队伍当前不在待审核状态（已提交申报后才能审核）")
+    team.apply_status = "teacher_pass"
+    await db.commit()
+    logger.info("队伍 %d（%s）申报通过指导老师审核", team.id, team.team_name)
+    return await _teacher_team_item(db, team)
+
+
+async def reject_application(
+    db: AsyncSession, user: SysUser, team_id: int, reject_reason: str
+) -> TeacherTeamItem:
+    """指导老师驳回申报：队伍状态 submitted → teacher_reject，记录驳回理由"""
+    from app.modules.team_member import repository as team_member_repository
+
+    team = await repository.get_by_id(db, team_id)
+    if team is None or team.is_deleted == 1:
+        raise NotFoundError("队伍不存在")
+    if user.role != "admin":
+        role = await team_member_repository.get_role(db, team_id, user.id)
+        if role is None or role != "teacher":
+            raise ForbiddenError("只有该队伍的指导老师可以审核")
+    if team.apply_status != "submitted":
+        raise BadRequestError("该队伍当前不在待审核状态（已提交申报后才能审核）")
+    team.apply_status = "teacher_reject"
+    team.reject_reason = reject_reason.strip()
+    await db.commit()
+    logger.info("队伍 %d（%s）申报被驳回：%s", team.id, team.team_name, reject_reason[:50])
+    return await _teacher_team_item(db, team)

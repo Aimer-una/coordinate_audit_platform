@@ -80,6 +80,7 @@ class ApplicationTeamItem(BaseModel):
     apply_status: str
     my_role: str
     my_user_id: int
+    reject_reason: str | None = None
     members: list[MyTeamMemberItem]
 
 
@@ -92,3 +93,33 @@ class ApplicationView(BaseModel):
     team: ApplicationTeamItem | None
     shenbao: ApplicationShenbaoItem | None
     zuozheng: list[ApplicationZuozhengItem]
+
+
+class TeacherTeamShenbaoItem(BaseModel):
+    """老师视角-队伍当前申报书"""
+
+    attachment_id: int
+    file_name: str
+    file_size: int
+    version_no: str
+
+
+class TeacherTeamItem(BaseModel):
+    """指导老师视角的队伍（含审核所需信息）"""
+
+    id: int
+    team_name: str
+    apply_status: str
+    reject_reason: str | None
+    comp_id: int
+    comp_name: str
+    comp_phase: str
+    members: list[MyTeamMemberItem]
+    shenbao: TeacherTeamShenbaoItem | None
+    create_time: datetime
+
+
+class ReviewRejectRequest(BaseModel):
+    """驳回申报的请求体：驳回理由必填"""
+
+    reject_reason: str = Field(min_length=1, max_length=500, description="导师驳回理由")
