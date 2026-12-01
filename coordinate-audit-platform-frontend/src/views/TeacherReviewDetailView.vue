@@ -1,0 +1,737 @@
+<script setup>
+import { computed, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import {
+  ArrowLeft,
+  CircleCheck,
+  CircleClose,
+  Clock,
+  Collection,
+  Document,
+  Download,
+  InfoFilled,
+  User,
+} from '@element-plus/icons-vue'
+import { approveApplication, getReviewDetail, rejectApplication } from '@/api/team'
+import { downloadShenbaoDocument } from '@/api/application'
+
+const route = useRoute()
+const router = useRouter()
+const teamId = Number(route.params.teamId)
+
+const loading = ref(false)
+const acting = ref(false)
+const team = ref(null)
+
+// 通过/驳回各自的自定义弹窗
+const approveDialogVisible = ref(false)
+const rejectDialogVisible = ref(false)
+const rejectReason = ref('')
+
+const STATUS = {
+  draft: { label: '草稿', type: 'info', icon: Collection },
+  submitted: { label: '待审核', type: 'warning', icon: Clock },
+  teacher_pass: { label: '已通过', type: 'success', icon: CircleCheck },
+  teacher_reject: { label: '已驳回', type: 'danger', icon: CircleClose },
+}
+
+const STATUS_BANNER = {
+  draft: {
+    cls: 'banner--info',
+    icon: InfoFilled,
+    title: '队伍还在准备申报材料',
+    desc: '学生尚未提交申报书，提交后这里会变成待审核状态。',
+  },
+  submitted: {
+    cls: 'banner--warning',
+    icon: Clock,
+    title: '该队伍正在等待你的审核',
+    desc: '请查看申报书与佐证材料后，选择通过或驳回（驳回需填写理由）。',
+  },
+  teacher_pass: {
+    cls: 'banner--success',
+    icon: CircleCheck,
+    title: '申报已通过指导老师审核',
+    desc: '该队伍的申报材料已确认，后续将进入平台评审流程。',
+  },
+  teacher_reject: {
+    cls: 'banner--danger',
+    icon: CircleClose,
+    title: '申报已被驳回，等待学生修改',
+    desc: '学生可按驳回理由修改后重新提交，届时会重新出现在你的待审核列表。',
+  },
+}
+
+const ROLE_META = {
+  leader: { label: '队长', type: 'primary' },
+  member: { label: '队友', type: 'info' },
+  teacher: { label: '指导老师', type: 'success' },
+}
+const ROLE_ORDER = { leader: 0, member: 1, teacher: 2 }
+
+const statusMeta = computed(() => STATUS[team.value?.apply_status] || STATUS.draft)
+const banner = computed(() => STATUS_BANNER[team.value?.apply_status] || STATUS_BANNER.draft)
+const students = computed(() =>
+  [...(team.value?.members || [])]
+    .filter((m) => m.member_role !== 'teacher')
+    .sort((a, b) => (ROLE_ORDER[a.member_role] ?? 9) - (ROLE_ORDER[b.member_role] ?? 9)),
+)
+const teachers = computed(() => (team.value?.members || []).filter((m) => m.member_role === 'teacher'))
+
+const shenbaoSize = computed(() => {
+  const s = team.value?.shenbao
+  if (!s) return ''
+  return s.file_size >= 1024 * 1024
+    ? `${(s.file_size / 1024 / 1024).toFixed(1)} MB`
+    : `${Math.ceil(s.file_size / 1024)} KB`
+})
+
+const rejectReasonCount = computed(() => rejectReason.value.trim().length)
+
+async function fetchDetail() {
+  loading.value = true
+  try {
+    team.value = await getReviewDetail(teamId)
+  } catch {
+    // 错误提示已在拦截器里弹出
+  } finally {
+    loading.value = false
+  }
+}
+
+function goBack() {
+  router.push('/teacher/review')
+}
+
+async function handleDownload() {
+  try {
+    await downloadShenbaoDocument(teamId, team.value?.shenbao?.file_name || '申报书')
+  } catch (e) {
+    ElMessage.error(e.message || '下载失败，请稍后重试')
+  }
+}
+
+async function confirmApprove() {
+  acting.value = true
+  try {
+    team.value = await approveApplication(teamId)
+    approveDialogVisible.value = false
+    ElMessage.success('已通过该队伍的申报')
+  } catch {
+    // 错误提示已在拦截器里弹出
+  } finally {
+    acting.value = false
+  }
+}
+
+async function confirmReject() {
+  if (!rejectReason.value.trim()) {
+    ElMessage.warning('请填写驳回理由')
+    return
+  }
+  acting.value = true
+  try {
+    team.value = await rejectApplication(teamId, rejectReason.value.trim())
+    rejectDialogVisible.value = false
+    ElMessage.success('已驳回该队伍的申报')
+  } catch {
+    // 错误提示已在拦截器里弹出
+  } finally {
+    acting.value = false
+  }
+}
+
+onMounted(fetchDetail)
+</script>
+
+<template>
+  <div class="page" v-loading="loading">
+    <div class="page-header">
+      <div class="header-left">
+        <el-button class="back-btn" :icon="ArrowLeft" circle @click="goBack" />
+        <div class="header-text">
+          <h2 class="page-title">{{ team?.team_name || '审核详情' }}</h2>
+          <p class="page-desc" v-if="team">
+            <el-icon class="desc-icon"><Collection /></el-icon>
+            {{ team.comp_name }}
+            <el-tag :type="statusMeta.type" size="small" effect="light" round class="status-tag">
+              <el-icon class="tag-icon"><component :is="statusMeta.icon" /></el-icon>
+              {{ statusMeta.label }}
+            </el-tag>
+          </p>
+        </div>
+      </div>
+      <div v-if="team && team.apply_status === 'submitted'" class="actions">
+        <el-button class="reject-btn" plain size="large" @click="rejectDialogVisible = true">
+          <el-icon class="btn-icon"><CircleClose /></el-icon>
+          驳回申报
+        </el-button>
+        <el-button class="approve-btn" size="large" @click="approveDialogVisible = true">
+          <el-icon class="btn-icon"><CircleCheck /></el-icon>
+          通过申报
+        </el-button>
+      </div>
+    </div>
+
+    <template v-if="team">
+      <!-- 状态横幅：不同状态不同配色和文案 -->
+      <div class="status-banner" :class="banner.cls">
+        <el-icon class="banner-icon"><component :is="banner.icon" /></el-icon>
+        <div class="banner-text">
+          <div class="banner-title">{{ banner.title }}</div>
+          <div class="banner-desc">{{ banner.desc }}</div>
+        </div>
+      </div>
+
+      <div v-if="team.apply_status === 'teacher_reject' && team.reject_reason" class="reason-card">
+        <div class="reason-head">
+          <el-icon><CircleClose /></el-icon>
+          <span>驳回理由</span>
+        </div>
+        <p class="reason-body">{{ team.reject_reason }}</p>
+      </div>
+
+      <div class="detail-grid">
+        <el-card class="detail-card" shadow="never">
+          <template #header>
+            <div class="card-head">
+              <span class="card-head-icon head-icon--member"><el-icon :size="15"><User /></el-icon></span>
+              <span>队伍成员</span>
+              <el-tag size="small" effect="plain" round class="count-tag">{{ students.length }} 名学生</el-tag>
+            </div>
+          </template>
+          <div class="member-group-label">学生（{{ students.length }}）</div>
+          <div class="member-list">
+            <div v-for="m in students" :key="m.user_id" class="member-row">
+              <span class="member-avatar">{{ m.real_name.slice(0, 1) }}</span>
+              <span class="member-name">{{ m.real_name }}</span>
+              <el-tag :type="ROLE_META[m.member_role]?.type || 'info'" size="small" effect="light" round>
+                {{ ROLE_META[m.member_role]?.label || m.member_role }}
+              </el-tag>
+            </div>
+          </div>
+          <template v-if="teachers.length">
+            <el-divider class="member-divider" />
+            <div class="member-group-label">指导老师（{{ teachers.length }}）</div>
+            <div class="member-list">
+              <div v-for="m in teachers" :key="m.user_id" class="member-row">
+                <span class="member-avatar avatar--teacher">{{ m.real_name.slice(0, 1) }}</span>
+                <span class="member-name">{{ m.real_name }}</span>
+                <el-tag type="success" size="small" effect="light" round>指导老师</el-tag>
+              </div>
+            </div>
+          </template>
+        </el-card>
+
+        <el-card class="detail-card" shadow="never">
+          <template #header>
+            <div class="card-head">
+              <span class="card-head-icon head-icon--doc"><el-icon :size="15"><Document /></el-icon></span>
+              <span>申报书</span>
+              <el-tag v-if="team.shenbao" size="small" effect="plain" round class="count-tag">
+                {{ team.shenbao.version_no }}
+              </el-tag>
+            </div>
+          </template>
+          <template v-if="team.shenbao">
+            <div class="shenbao-card">
+              <div class="shenbao-file-icon">
+                <el-icon :size="26"><Document /></el-icon>
+              </div>
+              <div class="shenbao-info">
+                <div class="shenbao-name" :title="team.shenbao.file_name">{{ team.shenbao.file_name }}</div>
+                <div class="shenbao-meta">
+                  <span class="meta-chip">版本 {{ team.shenbao.version_no }}</span>
+                  <span class="meta-chip">{{ shenbaoSize }}</span>
+                </div>
+              </div>
+              <el-button class="download-btn" :icon="Download" @click="handleDownload">下载查看</el-button>
+            </div>
+            <div class="shenbao-tip">建议下载后仔细阅读申报内容，再决定通过或驳回。</div>
+          </template>
+          <el-empty v-else description="该队伍还没有上传申报书" :image-size="72" />
+        </el-card>
+      </div>
+    </template>
+
+    <!-- 通过申报弹窗：绿色成功风格 -->
+    <el-dialog v-model="approveDialogVisible" width="440px" class="review-dialog" :show-close="false">
+      <div class="dialog-body dialog-body--success">
+        <span class="dialog-badge badge--success">
+          <el-icon :size="30"><CircleCheck /></el-icon>
+        </span>
+        <h3 class="dialog-title">通过「{{ team?.team_name }}」的申报？</h3>
+        <p class="dialog-desc">
+          通过后队伍状态变为<strong>已通过</strong>，学生将不能再修改申报材料，
+          该申报将进入后续流程。请确认已仔细查阅申报书。
+        </p>
+      </div>
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button class="footer-cancel" :disabled="acting" @click="approveDialogVisible = false">
+            再想想
+          </el-button>
+          <el-button class="footer-confirm confirm--success" :loading="acting" @click="confirmApprove">
+            确认通过
+          </el-button>
+        </div>
+      </template>
+    </el-dialog>
+
+    <!-- 驳回申报弹窗：红色警示风格 -->
+    <el-dialog v-model="rejectDialogVisible" width="480px" class="review-dialog" :show-close="false">
+      <div class="dialog-body dialog-body--danger">
+        <span class="dialog-badge badge--danger">
+          <el-icon :size="30"><CircleClose /></el-icon>
+        </span>
+        <h3 class="dialog-title">驳回「{{ team?.team_name }}」的申报</h3>
+        <p class="dialog-desc">
+          驳回后队伍状态变为<strong>已驳回</strong>，学生需按你填写的理由修改申报书后重新提交。
+          驳回理由会展示给学生，请写得具体一些。
+        </p>
+        <el-input
+          v-model="rejectReason"
+          type="textarea"
+          :rows="4"
+          maxlength="500"
+          show-word-limit
+          placeholder="例如：申报书第二部分研究内容与比赛主题不符，请修改后重新提交…"
+          class="reject-input"
+        />
+        <div class="reject-hint" :class="{ 'reject-hint--ok': rejectReasonCount > 0 }">
+          {{ rejectReasonCount > 0 ? `已填写 ${rejectReasonCount} 字，提交后学生会立即看到` : '驳回理由必填，不能为空' }}
+        </div>
+      </div>
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button class="footer-cancel" :disabled="acting" @click="rejectDialogVisible = false">
+            取消
+          </el-button>
+          <el-button class="footer-confirm confirm--danger" :loading="acting" @click="confirmReject">
+            确认驳回
+          </el-button>
+        </div>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<style scoped>
+.page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.back-btn {
+  flex-shrink: 0;
+}
+
+.page-title {
+  margin: 0 0 6px;
+  font-size: 20px;
+  font-weight: 700;
+  color: #1f2937;
+}
+
+.page-desc {
+  margin: 0;
+  font-size: 13px;
+  color: #6b7280;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.desc-icon {
+  color: #0d9488;
+}
+
+.status-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.tag-icon {
+  font-size: 12px;
+}
+
+.actions {
+  display: flex;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.reject-btn {
+  --el-button-text-color: #dc2626;
+  --el-button-border-color: #fca5a5;
+  --el-button-hover-bg-color: #fef2f2;
+  --el-button-hover-border-color: #ef4444;
+}
+
+.approve-btn {
+  --el-button-bg-color: #059669;
+  --el-button-border-color: #059669;
+  --el-button-hover-bg-color: #047857;
+  --el-button-hover-border-color: #047857;
+}
+
+.btn-icon {
+  margin-right: 6px;
+}
+
+/* 状态横幅 */
+.status-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 16px 20px;
+  border-radius: 14px;
+  margin-bottom: 16px;
+  border: 1px solid transparent;
+}
+
+.banner--info {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}
+
+.banner--warning {
+  background: #fffbeb;
+  border-color: #fde68a;
+  color: #b45309;
+}
+
+.banner--success {
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+  color: #15803d;
+}
+
+.banner--danger {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #b91c1c;
+}
+
+.banner-icon {
+  font-size: 22px;
+  margin-top: 2px;
+}
+
+.banner-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: inherit;
+}
+
+.banner-desc {
+  margin-top: 4px;
+  font-size: 13px;
+  color: #4b5563;
+}
+
+/* 驳回理由卡片 */
+.reason-card {
+  padding: 16px 20px;
+  border-radius: 14px;
+  background: #fff;
+  border: 1px solid #fecaca;
+  box-shadow: 0 8px 28px rgba(23, 37, 90, 0.08);
+  margin-bottom: 16px;
+}
+
+.reason-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #b91c1c;
+}
+
+.reason-body {
+  margin: 10px 0 0;
+  font-size: 14px;
+  line-height: 1.7;
+  color: #374151;
+  white-space: pre-wrap;
+}
+
+/* 详情卡片 */
+.detail-grid {
+  display: grid;
+  grid-template-columns: 5fr 6fr;
+  gap: 16px;
+}
+
+.detail-card {
+  border: none;
+  border-radius: 16px;
+  box-shadow: 0 8px 28px rgba(23, 37, 90, 0.08);
+}
+
+:deep(.el-card__header) {
+  padding: 16px 20px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #1f2937;
+}
+
+.card-head-icon {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  color: #fff;
+}
+
+.head-icon--member {
+  background: linear-gradient(135deg, #1d4ed8, #4f46e5);
+}
+
+.head-icon--doc {
+  background: linear-gradient(135deg, #047857, #0d9488);
+}
+
+.count-tag {
+  margin-left: auto;
+}
+
+.member-group-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #9ca3af;
+  letter-spacing: 1px;
+  margin-bottom: 8px;
+}
+
+.member-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.member-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+  background: #f8fafc;
+  border-radius: 10px;
+}
+
+.member-avatar {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  font-size: 13px;
+  font-weight: 700;
+  color: #fff;
+  background: linear-gradient(135deg, #1d4ed8, #4f46e5);
+  flex-shrink: 0;
+}
+
+.avatar--teacher {
+  background: linear-gradient(135deg, #047857, #0d9488);
+}
+
+.member-name {
+  flex: 1;
+  font-size: 14px;
+  color: #374151;
+}
+
+.member-divider {
+  margin: 16px 0;
+}
+
+/* 申报书卡片 */
+.shenbao-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px;
+  border: 1px dashed #a7f3d0;
+  background: #f0fdf4;
+  border-radius: 14px;
+}
+
+.shenbao-file-icon {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+  color: #fff;
+  background: linear-gradient(135deg, #047857, #0d9488);
+  flex-shrink: 0;
+}
+
+.shenbao-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.shenbao-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1f2937;
+  word-break: break-all;
+}
+
+.shenbao-meta {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.meta-chip {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: #d1fae5;
+  color: #065f46;
+  font-size: 12px;
+}
+
+.download-btn {
+  --el-button-bg-color: #059669;
+  --el-button-border-color: #059669;
+  --el-button-hover-bg-color: #047857;
+  --el-button-hover-border-color: #047857;
+  flex-shrink: 0;
+}
+
+.shenbao-tip {
+  margin-top: 12px;
+  font-size: 12px;
+  color: #9ca3af;
+  text-align: center;
+}
+
+/* 审核弹窗 */
+.dialog-body {
+  text-align: center;
+  padding: 8px 6px 0;
+}
+
+.dialog-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  margin-bottom: 16px;
+}
+
+.badge--success {
+  color: #059669;
+  background: #d1fae5;
+}
+
+.badge--danger {
+  color: #dc2626;
+  background: #fee2e2;
+}
+
+.dialog-title {
+  margin: 0 0 10px;
+  font-size: 17px;
+  font-weight: 700;
+  color: #1f2937;
+}
+
+.dialog-desc {
+  margin: 0 auto 16px;
+  max-width: 340px;
+  font-size: 13px;
+  line-height: 1.8;
+  color: #6b7280;
+}
+
+.dialog-desc strong {
+  color: #374151;
+}
+
+.dialog-body--danger .dialog-desc {
+  max-width: 380px;
+  text-align: left;
+}
+
+.reject-input {
+  text-align: left;
+}
+
+.reject-hint {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #9ca3af;
+  text-align: left;
+}
+
+.reject-hint--ok {
+  color: #059669;
+}
+
+.dialog-footer {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  padding-bottom: 4px;
+}
+
+.footer-cancel,
+.footer-confirm {
+  min-width: 120px;
+  border-radius: 10px;
+}
+
+.confirm--success {
+  --el-button-bg-color: #059669;
+  --el-button-border-color: #059669;
+  --el-button-hover-bg-color: #047857;
+  --el-button-hover-border-color: #047857;
+}
+
+.confirm--danger {
+  --el-button-bg-color: #dc2626;
+  --el-button-border-color: #dc2626;
+  --el-button-hover-bg-color: #b91c1c;
+  --el-button-hover-border-color: #b91c1c;
+}
+
+@media (max-width: 900px) {
+  .detail-grid {
+    grid-template-columns: 1fr;
+  }
+}
+</style>
+
+<style>
+/* 弹窗圆角（非 scoped，作用于 dialog 本体） */
+.review-dialog {
+  border-radius: 16px;
+}
+</style>
