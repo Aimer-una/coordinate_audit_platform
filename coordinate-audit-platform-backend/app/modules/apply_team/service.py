@@ -589,8 +589,11 @@ async def reject_application(
             raise ForbiddenError("只有该队伍的指导老师可以审核")
     if team.apply_status != "submitted":
         raise BadRequestError("该队伍当前不在待审核状态（已提交申报后才能审核）")
+    reason = reject_reason.strip()
+    if not reason:
+        raise BadRequestError("驳回理由不能为空")
     team.apply_status = "teacher_reject"
-    team.reject_reason = reject_reason.strip()
+    team.reject_reason = reason
     await db.commit()
     logger.info("队伍 %d（%s）申报被驳回：%s", team.id, team.team_name, reject_reason[:50])
     return await _teacher_team_item(db, team)

@@ -3,6 +3,16 @@ import { ElMessage } from 'element-plus'
 import { getUser, getToken } from '@/utils/auth'
 import AdminLayout from '@/layouts/AdminLayout.vue'
 import StudentLayout from '@/layouts/StudentLayout.vue'
+import TeacherLayout from '@/layouts/TeacherLayout.vue'
+
+// 按角色返回各自的首页兜底路径（未登录则回 /login）
+function homePath() {
+  const user = getUser()
+  if (!user) return '/login'
+  if (user.role === 'teacher') return '/teacher/review'
+  if (user.role === 'student') return '/student/competitions'
+  return '/roster'
+}
 
 const router = createRouter({
   history: createWebHistory(),
@@ -26,7 +36,7 @@ const router = createRouter({
       path: '/',
       component: AdminLayout,
       children: [
-        { path: '', redirect: '/roster' },
+        { path: '', redirect: () => homePath() },
         {
           path: 'roster',
           name: 'roster',
@@ -71,7 +81,25 @@ const router = createRouter({
         },
       ],
     },
-    { path: '/:pathMatch(.*)*', redirect: '/roster' },
+    {
+      path: '/teacher',
+      component: TeacherLayout,
+      children: [
+        {
+          path: 'review',
+          name: 'teacherReviewList',
+          component: () => import('@/views/TeacherReviewListView.vue'),
+          meta: { title: '申报审核', requiresAuth: true, roles: ['teacher'] },
+        },
+        {
+          path: 'review/:teamId',
+          name: 'teacherReviewDetail',
+          component: () => import('@/views/TeacherReviewDetailView.vue'),
+          meta: { title: '审核详情', requiresAuth: true, roles: ['teacher'] },
+        },
+      ],
+    },
+    { path: '/:pathMatch(.*)*', redirect: () => homePath() },
   ],
 })
 
@@ -82,8 +110,8 @@ router.beforeEach((to) => {
   if (to.meta.roles) {
     const user = getUser()
     if (!user || !to.meta.roles.includes(user.role)) {
-      ElMessage.error('没有权限访问该页面')
-      return false
+      ElMessage.error('没有权限访问该页面，已跳转到你的首页')
+      return homePath()
     }
   }
 })
