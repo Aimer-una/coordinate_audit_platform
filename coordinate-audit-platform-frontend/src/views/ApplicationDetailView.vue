@@ -36,9 +36,12 @@ const ROLE = {
   member: { label: '队友', type: 'info' },
   teacher: { label: '指导老师', type: 'success' },
 }
+// 与后端 apply_team.apply_status 状态机保持一致，缺一个状态就会错误显示成“未创建”
 const APPLY_STATUS = {
   draft: { label: '草稿（未提交）', type: 'info' },
-  submitted: { label: '已提交申报', type: 'success' },
+  submitted: { label: '已提交申报，等待指导老师审核', type: 'warning' },
+  teacher_pass: { label: '指导老师已通过', type: 'success' },
+  teacher_reject: { label: '被指导老师驳回，请修改后重新提交', type: 'danger' },
 }
 
 const formatSize = (size) => {
@@ -241,6 +244,21 @@ onMounted(fetchView)
             <span v-if="m.user_id === view.team.my_user_id" class="me-hint">（我）</span>
           </div>
         </div>
+
+        <!-- 被驳回时把老师的理由亮出来，学生才知道要改什么 -->
+        <el-alert
+          v-if="view.team?.apply_status === 'teacher_reject'"
+          class="reject-alert"
+          type="error"
+          :closable="false"
+          show-icon
+        >
+          <template #title>申报被驳回</template>
+          <div class="reject-reason">
+            指导老师的驳回理由：{{ view.team.reject_reason || '（未填写理由）' }}
+          </div>
+          <div class="reject-tip">请修改申报书后删除当前申报书，再重新上传提交。</div>
+        </el-alert>
       </el-card>
 
       <!-- 申报书 -->
@@ -445,6 +463,24 @@ onMounted(fetchView)
 .me-hint {
   font-size: 12px;
   color: #9ca3af;
+}
+
+.reject-alert {
+  margin-top: 14px;
+  border-radius: 10px;
+}
+
+.reject-reason {
+  font-size: 14px;
+  line-height: 1.6;
+  color: #b91c1c;
+  white-space: pre-wrap;
+}
+
+.reject-tip {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #6b7280;
 }
 
 .file-row {

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { createCompetition, listCompetitions } from '@/api/competition'
 
@@ -48,6 +48,43 @@ const timeRange = computed(() => {
   }
 })
 
+// 时间联动：申报截止不能早于申报开始；评审开始/截止都不能早于申报截止（与后端校验一致）
+// el-date-picker 的 disabledDate 只按“天”粒度过滤，精确到分钟的校验由后端兜底
+const toDate = (v) => (v ? new Date(v) : null)
+
+const disableBeforeStartTime = (date) => {
+  const start = toDate(form.start_time)
+  return start ? date.getTime() < start.getTime() - 24 * 60 * 60 * 1000 : false
+}
+const disableBeforeEndTime = (date) => {
+  const end = toDate(form.end_time)
+  return end ? date.getTime() < end.getTime() - 24 * 60 * 60 * 1000 : false
+}
+
+// 申报截止时间改动后，已选的评审时间如果落在它之前就清掉，避免带着非法值提交
+watch(
+  () => form.end_time,
+  (end) => {
+    const endDate = toDate(end)
+    if (!endDate) return
+    if (toDate(form.review_start) && new Date(form.review_start) < endDate) form.review_start = ''
+    if (toDate(form.review_end) && new Date(form.review_end) < endDate) form.review_end = ''
+  },
+)
+
+// 提交前本地校验，和后端 check_times 保持一致，让用户不用等接口返回就看到提示
+function validateTimes() {
+  const start = toDate(form.start_time)
+  const end = toDate(form.end_time)
+  const rs = toDate(form.review_start)
+  const re = toDate(form.review_end)
+  if (start && end && end < start) return '申报截止时间不能早于开始时间'
+  if (rs && re && re < rs) return '评审截止时间不能早于评审开始时间'
+  if (end && rs && rs < end) return '评审开始时间不能早于申报截止时间'
+  if (end && re && re < end) return '评审结束时间不能早于申报截止时间'
+  return ''
+}
+
 async function fetchList() {
   listLoading.value = true
   try {
@@ -62,6 +99,11 @@ async function fetchList() {
 
 async function handleSubmit() {
   await formRef.value.validate()
+  const timeError = validateTimes()
+  if (timeError) {
+    ElMessage.warning(timeError)
+    return
+  }
   submitting.value = true
   try {
     await createCompetition({
@@ -139,6 +181,7 @@ onMounted(fetchList)
               type="datetime"
               value-format="YYYY-MM-DDTHH:mm:ss"
               placeholder="选填"
+              :disabled-date="disableBeforeStartTime"
               style="width: 100%"
             />
           </el-form-item>
@@ -148,6 +191,7 @@ onMounted(fetchList)
               type="datetime"
               value-format="YYYY-MM-DDTHH:mm:ss"
               placeholder="选填"
+              :disabled-date="disableBeforeEndTime"
               style="width: 100%"
             />
           </el-form-item>
@@ -157,6 +201,7 @@ onMounted(fetchList)
               type="datetime"
               value-format="YYYY-MM-DDTHH:mm:ss"
               placeholder="选填"
+              :disabled-date="disableBeforeEndTime"
               style="width: 100%"
             />
           </el-form-item>
