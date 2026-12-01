@@ -446,7 +446,7 @@ onMounted(fetchDetail)
 }
 
 .desc-icon {
-  color: #0d9488;
+  color: #4f46e5;
 }
 
 .status-tag {
@@ -475,8 +475,8 @@ onMounted(fetchDetail)
 .approve-btn {
   --el-button-bg-color: #059669;
   --el-button-border-color: #059669;
-  --el-button-hover-bg-color: #047857;
-  --el-button-hover-border-color: #047857;
+  --el-button-hover-bg-color: #1d4ed8;
+  --el-button-hover-border-color: #1d4ed8;
 }
 
 .btn-icon {
@@ -603,7 +603,7 @@ onMounted(fetchDetail)
 }
 
 .head-icon--doc {
-  background: linear-gradient(135deg, #047857, #0d9488);
+  background: linear-gradient(135deg, #1d4ed8, #4f46e5);
 }
 
 .count-tag {
@@ -711,7 +711,7 @@ onMounted(fetchDetail)
 }
 
 .avatar--teacher {
-  background: linear-gradient(135deg, #047857, #0d9488);
+  background: linear-gradient(135deg, #1d4ed8, #4f46e5);
 }
 
 .member-name {
@@ -730,8 +730,8 @@ onMounted(fetchDetail)
   align-items: center;
   gap: 14px;
   padding: 16px;
-  border: 1px dashed #a7f3d0;
-  background: #f0fdf4;
+  border: 1px dashed #c7d2fe;
+  background: #eef2ff;
   border-radius: 14px;
 }
 
@@ -742,7 +742,7 @@ onMounted(fetchDetail)
   height: 52px;
   border-radius: 12px;
   color: #fff;
-  background: linear-gradient(135deg, #047857, #0d9488);
+  background: linear-gradient(135deg, #1d4ed8, #4f46e5);
   flex-shrink: 0;
 }
 
@@ -767,16 +767,16 @@ onMounted(fetchDetail)
 .meta-chip {
   padding: 2px 10px;
   border-radius: 999px;
-  background: #d1fae5;
-  color: #065f46;
+  background: #dbe0fe;
+  color: #3730a3;
   font-size: 12px;
 }
 
 .download-btn {
   --el-button-bg-color: #059669;
   --el-button-border-color: #059669;
-  --el-button-hover-bg-color: #047857;
-  --el-button-hover-border-color: #047857;
+  --el-button-hover-bg-color: #1d4ed8;
+  --el-button-hover-border-color: #1d4ed8;
   flex-shrink: 0;
 }
 
@@ -867,8 +867,8 @@ onMounted(fetchDetail)
 .confirm--success {
   --el-button-bg-color: #059669;
   --el-button-border-color: #059669;
-  --el-button-hover-bg-color: #047857;
-  --el-button-hover-border-color: #047857;
+  --el-button-hover-bg-color: #1d4ed8;
+  --el-button-hover-border-color: #1d4ed8;
 }
 
 .confirm--danger {

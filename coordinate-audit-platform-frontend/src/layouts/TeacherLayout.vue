@@ -88,7 +88,7 @@ function handleLogout() {
   height: 38px;
   border-radius: 10px;
   color: #fff;
-  background: linear-gradient(135deg, #047857, #0d9488);
+  background: linear-gradient(135deg, #1d4ed8, #4f46e5);
   box-shadow: 0 4px 10px rgba(13, 148, 136, 0.3);
 }
 
@@ -125,8 +125,8 @@ function handleLogout() {
 }
 
 .nav-item--active {
-  color: #047857;
-  background-color: rgba(4, 120, 87, 0.08);
+  color: #1d4ed8;
+  background-color: rgba(29, 78, 216, 0.08);
   font-weight: 600;
 }
 
@@ -137,7 +137,7 @@ function handleLogout() {
 }
 
 .avatar {
-  background: linear-gradient(135deg, #047857, #0d9488);
+  background: linear-gradient(135deg, #1d4ed8, #4f46e5);
   flex-shrink: 0;
 }
 

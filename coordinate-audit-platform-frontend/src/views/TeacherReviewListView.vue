@@ -176,7 +176,7 @@ onMounted(fetchList)
   height: 32px;
   border-radius: 9px;
   color: #fff;
-  background: linear-gradient(135deg, #047857, #0d9488);
+  background: linear-gradient(135deg, #1d4ed8, #4f46e5);
   flex-shrink: 0;
 }
 
@@ -237,7 +237,7 @@ onMounted(fetchList)
 .go-detail {
   margin-top: 12px;
   font-size: 12px;
-  color: #047857;
+  color: #1d4ed8;
   text-align: right;
 }
 </style>
