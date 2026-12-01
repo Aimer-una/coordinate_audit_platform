@@ -25,6 +25,9 @@ class CompetitionCreateRequest(BaseModel):
             raise ValueError("申报截止时间不能早于开始时间")
         if self.review_start and self.review_end and self.review_end < self.review_start:
             raise ValueError("评审截止时间不能早于评审开始时间")
+        # 评审必须在申报期结束后才开始：不能一边还在收申报一边评审
+        if self.end_time and self.review_start and self.review_start < self.end_time:
+            raise ValueError("评审开始时间不能早于申报截止时间")
         # 评审必须在整个申报期结束后才结束，否则申报期还没关就出评审结果了
         if self.end_time and self.review_end and self.review_end < self.end_time:
             raise ValueError("评审结束时间不能早于申报截止时间")
