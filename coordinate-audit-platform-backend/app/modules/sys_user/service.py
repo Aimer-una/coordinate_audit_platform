@@ -64,6 +64,9 @@ async def register(db: AsyncSession, req: RegisterRequest) -> UserInfo:
         email=req.email,
         role=roster.user_type,
         academy=roster.academy,
+        # 届/班级：注册表单填了用表单值，否则带名单里登记的冗余值（教师名单里为空）
+        grade_year=req.grade_year or roster.grade_year,
+        class_name=req.class_name or roster.class_name,
         status=1,
     )
     user = await repository.add(db, user)

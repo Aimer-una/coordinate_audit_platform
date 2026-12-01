@@ -13,7 +13,7 @@ import {
   InfoFilled,
   User,
 } from '@element-plus/icons-vue'
-import { approveApplication, getReviewDetail, rejectApplication } from '@/api/team'
+import { approveApplication, getMemberDetail, getReviewDetail, rejectApplication } from '@/api/team'
 import { downloadShenbaoDocument } from '@/api/application'
 
 const route = useRoute()
@@ -28,6 +28,11 @@ const team = ref(null)
 const approveDialogVisible = ref(false)
 const rejectDialogVisible = ref(false)
 const rejectReason = ref('')
+
+// 成员信息弹窗：点成员行时拉取该成员的学号/学院/届/班级
+const memberDialogVisible = ref(false)
+const memberLoading = ref(false)
+const memberDetail = ref(null)
 
 const STATUS = {
   draft: { label: '草稿', type: 'info', icon: Collection },
@@ -109,6 +114,19 @@ async function handleDownload() {
     await downloadShenbaoDocument(teamId, team.value?.shenbao?.file_name || '申报书')
   } catch (e) {
     ElMessage.error(e.message || '下载失败，请稍后重试')
+  }
+}
+
+async function openMemberDialog(m) {
+  memberDialogVisible.value = true
+  memberLoading.value = true
+  memberDetail.value = null
+  try {
+    memberDetail.value = await getMemberDetail(teamId, m.user_id)
+  } catch {
+    // 错误提示已在拦截器里弹出；弹窗保持打开显示加载失败状态
+  } finally {
+    memberLoading.value = false
   }
 }
 
@@ -203,7 +221,13 @@ onMounted(fetchDetail)
           </template>
           <div class="member-group-label">学生（{{ students.length }}）</div>
           <div class="member-list">
-            <div v-for="m in students" :key="m.user_id" class="member-row">
+            <div
+              v-for="m in students"
+              :key="m.user_id"
+              class="member-row member-row--clickable"
+              title="点击查看详细信息"
+              @click="openMemberDialog(m)"
+            >
               <span class="member-avatar">{{ m.real_name.slice(0, 1) }}</span>
               <span class="member-name">{{ m.real_name }}</span>
               <el-tag :type="ROLE_META[m.member_role]?.type || 'info'" size="small" effect="light" round>
@@ -215,7 +239,13 @@ onMounted(fetchDetail)
             <el-divider class="member-divider" />
             <div class="member-group-label">指导老师（{{ teachers.length }}）</div>
             <div class="member-list">
-              <div v-for="m in teachers" :key="m.user_id" class="member-row">
+              <div
+                v-for="m in teachers"
+                :key="m.user_id"
+                class="member-row member-row--clickable"
+                title="点击查看详细信息"
+                @click="openMemberDialog(m)"
+              >
                 <span class="member-avatar avatar--teacher">{{ m.real_name.slice(0, 1) }}</span>
                 <span class="member-name">{{ m.real_name }}</span>
                 <el-tag type="success" size="small" effect="light" round>指导老师</el-tag>
@@ -254,6 +284,68 @@ onMounted(fetchDetail)
         </el-card>
       </div>
     </template>
+
+    <!-- 成员信息弹窗 -->
+    <el-dialog v-model="memberDialogVisible" title="成员信息" width="400px" class="review-dialog">
+      <div v-loading="memberLoading" class="member-detail">
+        <template v-if="memberDetail">
+          <div class="md-head">
+            <span
+              class="member-avatar"
+              :class="memberDetail.member_role === 'teacher' ? 'avatar--teacher' : ''"
+            >
+              {{ memberDetail.real_name.slice(0, 1) }}
+            </span>
+            <div class="md-head-text">
+              <div class="md-name">{{ memberDetail.real_name }}</div>
+              <el-tag
+                :type="memberDetail.member_role === 'teacher' ? 'success' : 'primary'"
+                size="small"
+                effect="light"
+                round
+              >
+                {{ memberDetail.member_role === 'teacher' ? '指导老师' : memberDetail.member_role === 'leader' ? '队长' : '队友' }}
+              </el-tag>
+            </div>
+          </div>
+          <div class="md-grid" :class="memberDetail.member_role === 'teacher' ? 'md-grid--teacher' : ''">
+            <div class="md-item">
+              <div class="md-label">学号 / 工号</div>
+              <div class="md-value">{{ memberDetail.username }}</div>
+            </div>
+            <div class="md-item">
+              <div class="md-label">学院</div>
+              <div class="md-value">{{ memberDetail.academy || '未登记' }}</div>
+            </div>
+            <!-- 届/班级仅学生展示：老师没有这两个信息，显示“—”反而像信息缺失 -->
+            <template v-if="memberDetail.member_role !== 'teacher'">
+              <div class="md-item">
+                <div class="md-label">届</div>
+                <div class="md-value">{{ memberDetail.grade_year ? `${memberDetail.grade_year} 届` : '—' }}</div>
+              </div>
+              <div class="md-item">
+                <div class="md-label">班级</div>
+                <div class="md-value">{{ memberDetail.class_name || '—' }}</div>
+              </div>
+            </template>
+            <!-- 联系方式：有就展示，没有不占位 -->
+            <div v-if="memberDetail.phone" class="md-item">
+              <div class="md-label">电话</div>
+              <div class="md-value">{{ memberDetail.phone }}</div>
+            </div>
+            <div v-if="memberDetail.email" class="md-item">
+              <div class="md-label">邮箱</div>
+              <div class="md-value">{{ memberDetail.email }}</div>
+            </div>
+          </div>
+        </template>
+        <el-empty
+          v-else-if="!memberLoading"
+          description="未能获取成员信息"
+          :image-size="64"
+        />
+      </div>
+    </el-dialog>
 
     <!-- 通过申报弹窗：绿色成功风格 -->
     <el-dialog v-model="approveDialogVisible" width="440px" class="review-dialog" :show-close="false">
@@ -539,6 +631,70 @@ onMounted(fetchDetail)
   padding: 9px 12px;
   background: #f8fafc;
   border-radius: 10px;
+}
+
+.member-row--clickable {
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.member-row--clickable:hover {
+  background: #eef2ff;
+  transform: translateX(2px);
+}
+
+/* 成员信息弹窗 */
+.member-detail {
+  min-height: 120px;
+}
+
+.md-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.md-head-text {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.md-name {
+  font-size: 17px;
+  font-weight: 700;
+  color: #1f2937;
+}
+
+.md-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+/* 老师只有两项，单行占满更舒展 */
+.md-grid--teacher {
+  grid-template-columns: 1fr;
+}
+
+.md-item {
+  padding: 10px 14px;
+  background: #f8fafc;
+  border-radius: 10px;
+}
+
+.md-label {
+  font-size: 12px;
+  color: #9ca3af;
+}
+
+.md-value {
+  margin-top: 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1f2937;
+  word-break: break-all;
 }
 
 .member-avatar {

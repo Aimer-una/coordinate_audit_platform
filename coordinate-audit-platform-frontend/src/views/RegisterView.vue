@@ -16,6 +16,8 @@ const form = reactive({
   password: '',
   confirm_password: '',
   phone: '',
+  grade_year: '',
+  class_name: '',
   email: '',
 })
 
@@ -57,6 +59,8 @@ async function handleSubmit() {
       activate_code: form.activate_code,
       password: form.password,
       phone: form.phone || null,
+      grade_year: form.grade_year || null,
+      class_name: form.class_name || null,
       email: form.email || null,
     })
     ElMessage.success('注册成功，请登录')
@@ -101,6 +105,15 @@ async function handleSubmit() {
         <el-form-item prop="real_name">
           <el-input v-model="form.real_name" placeholder="真实姓名（需与名单登记一致）" />
         </el-form-item>
+        <div class="row">
+          <el-form-item prop="grade_year" class="half">
+            <el-input v-model="form.grade_year" placeholder="届，如 2026（选填）" />
+          </el-form-item>
+          <el-form-item prop="class_name" class="half">
+            <el-input v-model="form.class_name" placeholder="班级（选填）" />
+          </el-form-item>
+        </div>
+        <p class="optional-tip">届 / 班级仅学生需要填写，教师可留空</p>
         <el-form-item prop="activate_code">
           <el-input
             v-model="form.activate_code"
@@ -291,6 +304,12 @@ async function handleSubmit() {
 
 .half {
   flex: 1;
+}
+
+.optional-tip {
+  margin: 0 0 14px;
+  font-size: 12px;
+  color: #9ca3af;
 }
 
 .submit-btn {

@@ -4,6 +4,7 @@ from app.core.deps import DB, CurrentUser
 from app.modules.apply_team import service
 from app.modules.apply_team.schemas import (
     ApplicationView,
+    MemberDetailItem,
     MyTeamItem,
     ReviewRejectRequest,
     TeacherTeamItem,
@@ -43,6 +44,12 @@ async def list_teacher_teams(db: DB, user: CurrentUser, status: str | None = Non
 async def get_review_detail(team_id: int, db: DB, user: CurrentUser):
     """指导老师查看某支队伍的审核详情（成员/申报书/驳回理由）"""
     return await service.get_review_detail(db, user, team_id)
+
+
+@router.get("/{team_id}/members/{member_user_id}", response_model=MemberDetailItem)
+async def get_member_detail(team_id: int, member_user_id: int, db: DB, user: CurrentUser):
+    """指导老师查看队伍某位成员的个人信息（学号/学院/届/班级）"""
+    return await service.get_member_detail(db, user, team_id, member_user_id)
 
 
 @router.post("/{team_id}/review/approve", response_model=TeacherTeamItem)

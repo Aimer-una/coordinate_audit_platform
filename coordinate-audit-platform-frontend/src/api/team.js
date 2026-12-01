@@ -13,6 +13,9 @@ export const listTeacherTeams = (status) =>
 /** 指导老师：某支队伍的审核详情（成员/申报书/驳回理由） */
 export const getReviewDetail = (teamId) => request.get(`/teams/${teamId}/review`)
 
+/** 指导老师：查看队伍某位成员的个人信息（学号/学院/届/班级） */
+export const getMemberDetail = (teamId, userId) => request.get(`/teams/${teamId}/members/${userId}`)
+
 /** 指导老师：通过申报（submitted → teacher_pass） */
 export const approveApplication = (teamId) => request.post(`/teams/${teamId}/review/approve`)
 

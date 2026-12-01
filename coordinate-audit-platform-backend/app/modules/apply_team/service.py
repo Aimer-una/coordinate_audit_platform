@@ -22,6 +22,7 @@ from app.modules.apply_team.schemas import (
     ApplicationView,
     ApplicationZuozhengItem,
     TeacherTeamItem,
+    MemberDetailItem,
     TeacherTeamShenbaoItem,
     MyTeamItem,
     MyTeamMemberItem,
@@ -553,6 +554,39 @@ async def get_review_detail(db: AsyncSession, user: SysUser, team_id: int) -> Te
         if role != "teacher":
             raise ForbiddenError("只有该队伍的指导老师可以查看审核详情")
     return await _teacher_team_item(db, team)
+
+
+async def get_member_detail(db: AsyncSession, user: SysUser, team_id: int, member_user_id: int) -> MemberDetailItem:
+    """老师查看队伍里某位成员（学生/老师）的个人信息（届/班级等）"""
+    from app.modules.team_member import repository as team_member_repository
+
+    team = await repository.get_by_id(db, team_id)
+    if team is None or team.is_deleted == 1:
+        raise NotFoundError("队伍不存在")
+    if user.role != "admin":
+        role = await team_member_repository.get_role(db, team_id, user.id)
+        if role is None or role != "teacher":
+            raise ForbiddenError("只有该队伍的指导老师可以查看成员信息")
+    # 只能看本队伍成员，防止拿接口扫全站用户
+    member_rows = await repository.list_members_by_team(db, team_id)
+    member = next((m for m in member_rows if m.user_id == member_user_id), None)
+    if member is None:
+        raise NotFoundError("该成员不在这支队伍中")
+    target_users = await user_repository.get_by_ids(db, [member_user_id])
+    target = target_users[0] if target_users else None
+    if target is None:
+        raise NotFoundError("用户不存在")
+    return MemberDetailItem(
+        user_id=target.id,
+        username=target.username,
+        real_name=target.real_name,
+        member_role=member.member_role,
+        academy=target.academy,
+        grade_year=target.grade_year,
+        class_name=target.class_name,
+        phone=target.phone,
+        email=target.email,
+    )
 
 
 async def approve_application(db: AsyncSession, user: SysUser, team_id: int) -> TeacherTeamItem:

@@ -119,6 +119,20 @@ class TeacherTeamItem(BaseModel):
     create_time: datetime
 
 
+class MemberDetailItem(BaseModel):
+    """成员个人信息（老师端点开成员行时查看）"""
+
+    user_id: int
+    username: str
+    real_name: str
+    member_role: str
+    academy: str | None = None
+    grade_year: str | None = None
+    class_name: str | None = None
+    phone: str | None = None
+    email: str | None = None
+
+
 class ReviewRejectRequest(BaseModel):
     """驳回申报的请求体：驳回理由必填"""
 

@@ -21,6 +21,8 @@ class SysRoster(Base, CreateAtMixin, UpdateAtMixin):
     user_type: Mapped[str] = mapped_column(String(20), comment="用户类型：student/teacher")
     real_name: Mapped[str] = mapped_column(String(30), comment="真实姓名，注册时核对用")
     academy: Mapped[str | None] = mapped_column(String(50), comment="学院，注册时带到账号里")
+    grade_year: Mapped[str | None] = mapped_column(String(10), comment="届，如 2026（教师为空）")
+    class_name: Mapped[str | None] = mapped_column(String(50), comment="班级（教师为空）")
     activate_code: Mapped[str | None] = mapped_column(
         String(255), comment="激活码哈希（pwdlib 处理，不存明文）"
     )

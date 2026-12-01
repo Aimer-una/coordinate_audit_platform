@@ -18,6 +18,8 @@ class SysUser(Base, CreateAtMixin, UpdateAtMixin):
     email: Mapped[str | None] = mapped_column(String(50), comment="邮箱")
     role: Mapped[str] = mapped_column(String(20), comment="角色：student/teacher/judge/admin")
     academy: Mapped[str | None] = mapped_column(String(50), comment="学院")
+    grade_year: Mapped[str | None] = mapped_column(String(10), comment="届，如 2026（冗余自名单，教师为空）")
+    class_name: Mapped[str | None] = mapped_column(String(50), comment="班级（冗余自名单，教师为空）")
     status: Mapped[int | None] = mapped_column(
         SmallInteger, server_default=text("1"), comment="状态 0禁用 1正常"
     )
