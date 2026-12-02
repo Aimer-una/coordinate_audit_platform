@@ -20,7 +20,8 @@ const PHASE = {
   已关闭: { type: 'info' },
 }
 
-const form = reactive({
+// 初始值单独存一份，提交成功后整体重置（resetFields 只重置带 prop 的项，日期控件没有 prop 不会被清）
+const initialForm = {
   comp_name: '',
   comp_type: '学科竞赛',
   status: 'draft',
@@ -31,7 +32,9 @@ const form = reactive({
   review_start: '',
   review_end: '',
   comp_desc: '',
-})
+}
+
+const form = reactive({ ...initialForm })
 
 const rules = {
   comp_name: [{ required: true, message: '请输入竞赛名称', trigger: 'blur' }],
@@ -52,13 +55,19 @@ const timeRange = computed(() => {
 // el-date-picker 的 disabledDate 只按“天”粒度过滤，精确到分钟的校验由后端兜底
 const toDate = (v) => (v ? new Date(v) : null)
 
+// 取某个时间所在“天”的零点，用于按天比较（而不是按时间戳减 24 小时）
+const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate())
+
+// 禁掉 date 所在的天早于 boundary 所在的天；boundary 当天保留可选
+const isDayBefore = (date, boundary) => startOfDay(date).getTime() < startOfDay(boundary).getTime()
+
 const disableBeforeStartTime = (date) => {
   const start = toDate(form.start_time)
-  return start ? date.getTime() < start.getTime() - 24 * 60 * 60 * 1000 : false
+  return start ? isDayBefore(date, start) : false
 }
 const disableBeforeEndTime = (date) => {
   const end = toDate(form.end_time)
-  return end ? date.getTime() < end.getTime() - 24 * 60 * 60 * 1000 : false
+  return end ? isDayBefore(date, end) : false
 }
 
 // 申报截止时间改动后，已选的评审时间如果落在它之前就清掉，避免带着非法值提交
@@ -119,7 +128,8 @@ async function handleSubmit() {
       review_end: form.review_end || null,
     })
     ElMessage.success('比赛项目创建成功')
-    formRef.value.resetFields()
+    Object.assign(form, initialForm)
+    formRef.value.clearValidate()
     fetchList()
   } catch {
     // 错误提示已在拦截器里弹出
