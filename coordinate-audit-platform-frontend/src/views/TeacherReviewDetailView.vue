@@ -10,6 +10,7 @@ import {
   Collection,
   Document,
   Download,
+  FolderOpened,
   InfoFilled,
   User,
 } from '@element-plus/icons-vue'
@@ -301,6 +302,29 @@ onMounted(fetchDetail)
           <el-empty v-else description="该队伍还没有上传申报书" :image-size="72" />
         </el-card>
       </div>
+
+      <!-- 当前版本的佐证材料（学生提交申报时一并附上的，或在已提交后补充的） -->
+      <el-card class="history-card" shadow="never">
+        <template #header>
+          <div class="card-head">
+            <span class="card-head-icon head-icon--member"><el-icon :size="15"><FolderOpened /></el-icon></span>
+            <span>佐证材料</span>
+            <el-tag size="small" effect="plain" round class="count-tag">{{ team.zuozheng.length }} 份</el-tag>
+          </div>
+        </template>
+        <div v-if="team.zuozheng.length" class="version-files">
+          <div v-for="f in team.zuozheng" :key="f.attachment_id" class="version-file">
+            <el-tag type="info" size="small" effect="plain">{{ f.file_type || '附件' }}</el-tag>
+            <span class="vf-name" :title="f.file_name">{{ f.file_name }}</span>
+            <span class="vf-size">{{ formatSize(f.file_size) }}</span>
+            <span class="version-time">{{ formatTime(f.create_time) }}</span>
+            <el-button link type="primary" size="small" :icon="Download" @click="handleDownloadAttachment(f)">
+              下载
+            </el-button>
+          </div>
+        </div>
+        <el-empty v-else description="该队伍没有提交佐证材料" :image-size="72" />
+      </el-card>
 
       <!-- 版本历史：申报是多版本的，驳回后重新提交，之前版本的材料仍可追溯 -->
       <el-card v-if="team.versions.length" class="history-card" shadow="never">

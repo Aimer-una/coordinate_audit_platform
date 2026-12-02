@@ -279,10 +279,17 @@ async def _validate_upload_file(file: UploadFile) -> tuple[str, str, bytes]:
     return file_type, content_type, data
 
 
-async def upload_shenbao(db: AsyncSession, user: SysUser, team_id: int, file: UploadFile) -> ApplicationView:
-    """队长上传申报书：新版本 + 附件(tag=申报书) + 队伍状态 draft → submitted。
+async def submit_application(
+    db: AsyncSession,
+    user: SysUser,
+    team_id: int,
+    shenbao_file: UploadFile,
+    evidence_files: list[UploadFile] | None,
+) -> ApplicationView:
+    """队长一次性提交申报：申报书（必传）+ 佐证材料（可选，可多个）。
 
-    约束：仅队长；比赛须处于报名中；当前状态必须是草稿（重复上传先删再传）。
+    一个事务完成：新版本 + 申报书附件 + 佐证附件 + 状态 draft/teacher_reject → submitted，
+    避免申报书传完还要再单独点一次佐证上传按钮。
     """
     team = await repository.get_by_id(db, team_id)
     if team is None or team.is_deleted == 1:
@@ -292,33 +299,27 @@ async def upload_shenbao(db: AsyncSession, user: SysUser, team_id: int, file: Up
         if role is None:
             raise ForbiddenError("你不在这个队伍中")
         if role != "leader":
-            raise ForbiddenError("只有队长可以上传申报书")
+            raise ForbiddenError("只有队长可以提交申报")
 
     if team.comp_id is None:
-        raise BadRequestError("该队伍还没有关联比赛项目，不能上传申报书")
+        raise BadRequestError("该队伍还没有关联比赛项目，不能提交申报")
     comp = await competition_repository.get_by_id(db, team.comp_id)
     if comp is None or comp.is_deleted == 1 or comp.status in ("draft", "closed") or comp.phase == "已结束":
-        raise BadRequestError("该比赛已过申报期，不能上传或修改申报书")
+        raise BadRequestError("该比赛已过申报期，不能提交申报")
     if comp.phase != "报名中":
-        raise BadRequestError("该比赛已过申报期，不能上传或修改申报书")
-    # 草稿可上传；被驳回后可直接重新上传（新提交会让老师审核列表重新出现）
+        raise BadRequestError("该比赛已过申报期，不能提交申报")
     if team.apply_status == "submitted":
-        raise BadRequestError("申报已提交，请先删除现有申报书再重新上传")
+        raise BadRequestError("申报已提交，请先删除现有申报书再重新提交")
     if team.apply_status not in ("draft", "teacher_reject"):
         raise BadRequestError("当前状态不允许修改申报材料")
 
-    ext = PurePosixPath(file.filename or "").suffix.lower()
-    if ext not in ALLOWED_EXTS:
-        raise BadRequestError("不支持的文件类型，仅支持 pdf / doc / docx / jpg / png")
-    file_type, content_type = ALLOWED_EXTS[ext]
-    max_bytes = settings.file.max_size_mb * 1024 * 1024
-    if file.size is not None and file.size > max_bytes:
-        raise BadRequestError(f"文件大小超过 {settings.file.max_size_mb}MB 上限")
-    data = await file.read()
-    if len(data) > max_bytes:
-        raise BadRequestError(f"文件大小超过 {settings.file.max_size_mb}MB 上限")
+    # 申报书与佐证材料走同一套类型/大小校验
+    shenbao_type, shenbao_ct, shenbao_data = await _validate_upload_file(shenbao_file)
+    evidence_specs: list[tuple[str, str, bytes, UploadFile]] = []
+    for f in evidence_files or []:
+        evidence_specs.append((*await _validate_upload_file(f), f))
 
-    # 每次上传申报书 = 一次新的申报提交：新版本 + 附件(tag=申报书) + 状态流转，一个事务
+    # 每次提交申报 = 一个新版本：旧版本置非最新，申报书 + 佐证都挂到新版本下
     count = await version_repository.count_by_team(db, team.id)
     await db.execute(
         update(ApplyFileVersion).where(ApplyFileVersion.team_id == team.id).values(is_latest=0)
@@ -332,22 +333,42 @@ async def upload_shenbao(db: AsyncSession, user: SysUser, team_id: int, file: Up
     )
     db.add(version)
     await db.flush()
-    key = f"attachments/{version.id}/{uuid.uuid4().hex}{ext}"
-    await run_in_threadpool(storage.put_object, key, data, content_type)
+    ext = PurePosixPath(shenbao_file.filename or "").suffix.lower()
+    shenbao_key = f"attachments/{version.id}/{uuid.uuid4().hex}{ext}"
+    await run_in_threadpool(storage.put_object, shenbao_key, shenbao_data, shenbao_ct)
     db.add(
         Attachment(
             version_id=version.id,
-            file_name=file.filename,
-            file_path=key,
-            file_type=file_type,
-            file_size=len(data),
+            file_name=shenbao_file.filename,
+            file_path=shenbao_key,
+            file_type=shenbao_type,
+            file_size=len(shenbao_data),
             tag="申报书",
         )
     )
+    for f_type, f_ct, f_data, f in evidence_specs:
+        f_ext = PurePosixPath(f.filename or "").suffix.lower()
+        key = f"attachments/{version.id}/{uuid.uuid4().hex}{f_ext}"
+        await run_in_threadpool(storage.put_object, key, f_data, f_ct)
+        db.add(
+            Attachment(
+                version_id=version.id,
+                file_name=f.filename,
+                file_path=key,
+                file_type=f_type,
+                file_size=len(f_data),
+                tag="佐证材料",
+            )
+        )
     team.apply_status = "submitted"
-    team.reject_reason = None  # 重新提交后清除上一次的驳回理由
+    team.reject_reason = None
     await db.commit()
-    logger.info("队伍 %d 提交申报书（版本 v%d），状态 → submitted", team.id, count + 1)
+    logger.info(
+        "队伍 %d 一次性提交申报（版本 v%d，申报书 1 份 + 佐证 %d 份），状态 → submitted",
+        team.id,
+        count + 1,
+        len(evidence_specs),
+    )
     return await get_application(db, user, team.comp_id)
 
 

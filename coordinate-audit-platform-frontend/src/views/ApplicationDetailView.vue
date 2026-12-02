@@ -9,8 +9,8 @@ import {
   downloadEvidenceFile,
   downloadShenbaoDocument,
   getApplication,
+  submitApplication,
   uploadEvidenceFiles,
-  uploadShenbaoDocument,
 } from '@/api/application'
 
 const route = useRoute()
@@ -30,6 +30,12 @@ const applyStatus = computed(() => view.value?.team?.apply_status ?? null)
 const shenbao = computed(() => view.value?.shenbao ?? null)
 const zuozheng = computed(() => view.value?.zuozheng ?? [])
 const phaseEditable = computed(() => view.value?.comp_phase === '报名中')
+// 可提交申报：队长 + 报名期内 + 未提交（草稿或被驳回）
+const canSubmit = computed(
+  () => isLeader.value && phaseEditable.value && ['draft', 'teacher_reject'].includes(applyStatus.value),
+)
+// 可编辑佐证材料：待提交时（随申报一起提交）或已提交时（单独补充）
+const canEditEvidence = computed(() => canSubmit.value || applyStatus.value === 'submitted')
 
 const ROLE = {
   leader: { label: '队长', type: 'primary' },
@@ -81,25 +87,33 @@ async function fetchView() {
   }
 }
 
-async function handleShenbaoUpload() {
+// 统一提交：申报书（必选）+ 佐证材料（可选多份），一次请求全部提交，状态 → submitted
+async function handleSubmitApplication() {
   if (!pickedShenbao.value) {
-    ElMessage.warning('请先选择要上传的申报书文件')
+    ElMessage.warning('申报书是必传的，请先选择申报书文件')
     return
   }
+  const count = pendingEvidence.value.length
+  const msg = count > 0
+    ? `将上传申报书 1 份和佐证材料 ${count} 份，提交后队伍申报状态变为「已提交」，确认提交？`
+    : '将上传申报书 1 份（未选择佐证材料），提交后队伍申报状态变为「已提交」，确认提交？'
   try {
-    await ElMessageBox.confirm(
-      '上传后队伍申报状态将变为「已提交」，确认上传？',
-      '上传申报书',
-      { confirmButtonText: '上传并提交', cancelButtonText: '取消', type: 'info' },
-    )
+    await ElMessageBox.confirm(msg, '提交申报', {
+      confirmButtonText: '提交申报',
+      cancelButtonText: '再检查一下',
+      type: 'info',
+    })
   } catch {
     return
   }
   uploading.value = true
   try {
-    view.value = await uploadShenbaoDocument(view.value.team.id, pickedShenbao.value)
-    ElMessage.success('申报书已上传，申报状态已更新为「已提交」')
+    view.value = await submitApplication(view.value.team.id, pickedShenbao.value, pendingEvidence.value)
+    ElMessage.success(
+      count > 0 ? `申报已提交（含佐证材料 ${count} 份）` : '申报已提交，等待指导老师审核',
+    )
     pickedShenbao.value = null
+    pendingEvidence.value = []
   } catch {
     // 错误提示已在拦截器里弹出
   } finally {
@@ -262,7 +276,7 @@ onMounted(fetchView)
           <div class="reject-reason">
             指导老师的驳回理由：{{ view.team.reject_reason || '（未填写理由）' }}
           </div>
-          <div class="reject-tip">请修改申报书后删除当前申报书，再重新上传提交。</div>
+          <div class="reject-tip">请修改后重新上传提交（可一并附上佐证材料）。</div>
         </el-alert>
       </el-card>
 
@@ -294,8 +308,9 @@ onMounted(fetchView)
         </div>
 
         <template v-else>
+          <!-- 待提交（草稿/被驳回）：只选申报书，佐证材料在下方卡片里选，底部一个按钮一起提交 -->
           <el-upload
-            v-if="isLeader"
+            v-if="canSubmit"
             drag
             class="upload-area"
             :auto-upload="false"
@@ -305,15 +320,21 @@ onMounted(fetchView)
           >
             <el-icon class="upload-icon"><UploadFilled /></el-icon>
             <div class="upload-text">
-              {{ pickedShenbao ? pickedShenbao.name : '拖拽文件到这里，或点击选择文件' }}
+              {{ pickedShenbao ? pickedShenbao.name : '申报书（必传）：拖拽文件到这里，或点击选择' }}
             </div>
             <div class="upload-hint">仅支持 pdf / doc / docx / jpg / png，不超过 20MB</div>
           </el-upload>
-          <div v-if="isLeader && pickedShenbao" class="shenbao-actions">
-            <el-button type="primary" :loading="uploading" @click="handleShenbaoUpload">
-              上传并提交申报
-            </el-button>
-          </div>
+          <el-upload
+            v-else-if="isLeader"
+            drag
+            class="upload-area"
+            :auto-upload="false"
+            :show-file-list="false"
+            disabled
+          >
+            <el-icon class="upload-icon"><UploadFilled /></el-icon>
+            <div class="upload-text">当前状态不可提交申报材料</div>
+          </el-upload>
           <div v-if="!isLeader" class="leader-hint">队长尚未上传申报书，队员可在上传后下载查看</div>
         </template>
 
@@ -327,11 +348,13 @@ onMounted(fetchView)
         <div class="card-header">
           <div class="header-text">
             <h3 class="section-title">佐证材料</h3>
+            <p class="section-sub">选填，不影响申报状态；已提交后仍可在申报期内补充或删除</p>
           </div>
         </div>
 
+        <!-- 队长可编辑时都能选：待提交时随底部按钮一起提交；已提交时走单独的补充上传 -->
         <el-upload
-          v-if="isLeader && phaseEditable"
+          v-if="isLeader && phaseEditable && canEditEvidence"
           class="evidence-upload"
           drag
           multiple
@@ -341,16 +364,20 @@ onMounted(fetchView)
           accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
         >
           <el-icon class="upload-icon"><UploadFilled /></el-icon>
-          <div class="upload-text">选择文件加入待上传列表（可文档或图片，可继续添加）</div>
+          <div class="upload-text">
+            {{ canSubmit ? '佐证材料（选填）：选择文件，随申报一起提交' : '补充佐证材料：选择文件加入待上传列表' }}
+          </div>
           <div class="upload-hint">仅支持 pdf / doc / docx / jpg / png，单个不超过 20MB</div>
         </el-upload>
 
         <div v-if="isLeader && phaseEditable && pendingEvidence.length" class="pending-list">
+          <div class="pending-title">待上传的佐证材料（{{ pendingEvidence.length }}）</div>
           <div v-for="(f, i) in pendingEvidence" :key="f.name + i" class="pending-item">
             <span class="pending-name">{{ f.name }}（{{ formatSize(f.size) }}）</span>
             <el-button link type="danger" size="small" @click="removePending(i)">移除</el-button>
           </div>
           <el-button
+            v-if="!canSubmit"
             type="primary"
             class="evidence-submit"
             :loading="evidenceUploading"
@@ -397,6 +424,22 @@ onMounted(fetchView)
 
         <div v-if="!isLeader && zuozheng.length" class="member-hint">佐证材料由队长上传管理，队员可下载查看</div>
       </el-card>
+
+      <!-- 统一提交栏：申报书（必选）+ 上方佐证卡片里待上传的材料，一个按钮一起提交 -->
+      <div v-if="canSubmit" class="submit-bar">
+        <div class="submit-summary">
+          <div class="submit-title">提交申报</div>
+          <div class="submit-desc">
+            申报书：{{ pickedShenbao ? pickedShenbao.name : '尚未选择（必传）' }}
+            <template v-if="pendingEvidence.length">
+              · 佐证材料：{{ pendingEvidence.length }} 份
+            </template>
+          </div>
+        </div>
+        <el-button type="primary" size="large" :loading="uploading" @click="handleSubmitApplication">
+          提交申报
+        </el-button>
+      </div>
     </template>
   </div>
 </template>
@@ -443,6 +486,42 @@ onMounted(fetchView)
   font-size: 16px;
   font-weight: 700;
   color: #1f2937;
+}
+
+.section-sub {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: #9ca3af;
+}
+
+.pending-title {
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: #6b7280;
+}
+
+.submit-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 24px;
+  background: #fff;
+  border: 1px solid #dbe0fe;
+  border-radius: 16px;
+  box-shadow: 0 8px 28px rgba(23, 37, 90, 0.08);
+}
+
+.submit-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #1f2937;
+}
+
+.submit-desc {
+  margin-top: 4px;
+  font-size: 13px;
+  color: #6b7280;
 }
 
 .members {
@@ -591,11 +670,6 @@ onMounted(fetchView)
   margin-top: 12px;
   font-size: 12px;
   color: #f59e0b;
-}
-
-.shenbao-actions {
-  display: flex;
-  justify-content: flex-end;
 }
 
 .leader-hint {

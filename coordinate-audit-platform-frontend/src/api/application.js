@@ -4,11 +4,12 @@ import { getToken } from '@/utils/auth'
 /** 比赛申报页聚合视图：比赛信息 + 我的队伍 + 当前申报书 */
 export const getApplication = (compId) => request.get('/teams/application', { params: { comp_id: compId } })
 
-/** 队长上传申报书（multipart），成功后返回最新的聚合视图 */
-export const uploadShenbaoDocument = (teamId, file) => {
+/** 队长一次性提交申报：申报书（必传）+ 佐证材料（可选多文件），状态 → submitted */
+export const submitApplication = (teamId, shenbaoFile, evidenceFiles) => {
   const form = new FormData()
-  form.append('file', file)
-  return request.post(`/teams/${teamId}/application/document`, form, {
+  form.append('shenbao', shenbaoFile)
+  for (const f of evidenceFiles || []) form.append('files', f)
+  return request.post(`/teams/${teamId}/application/submit`, form, {
     headers: { 'Content-Type': 'multipart/form-data' },
   })
 }

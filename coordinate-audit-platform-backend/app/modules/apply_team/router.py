@@ -69,15 +69,16 @@ async def reject_application(
     return await service.reject_application(db, user, team_id, req.reject_reason)
 
 
-@router.post("/{team_id}/application/document", response_model=ApplicationView)
-async def upload_shenbao(
+@router.post("/{team_id}/application/submit", response_model=ApplicationView)
+async def submit_application(
     team_id: int,
     db: DB,
     user: CurrentUser,
-    file: UploadFile,
+    shenbao: UploadFile,
+    files: list[UploadFile] | None = None,
 ):
-    """队长上传申报书（队伍状态 draft → submitted；比赛须处于报名中）"""
-    return await service.upload_shenbao(db, user, team_id, file)
+    """队长一次性提交申报：申报书（必传）+ 佐证材料（可选多文件），状态 → submitted"""
+    return await service.submit_application(db, user, team_id, shenbao, files)
 
 
 @router.get("/{team_id}/application/document")
