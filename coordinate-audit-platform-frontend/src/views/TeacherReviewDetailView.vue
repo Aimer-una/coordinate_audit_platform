@@ -14,7 +14,7 @@ import {
   User,
 } from '@element-plus/icons-vue'
 import { approveApplication, getMemberDetail, getReviewDetail, rejectApplication } from '@/api/team'
-import { downloadShenbaoDocument } from '@/api/application'
+import { downloadEvidenceFile, downloadShenbaoDocument } from '@/api/application'
 
 const route = useRoute()
 const router = useRouter()
@@ -115,6 +115,24 @@ async function handleDownload() {
   } catch (e) {
     ElMessage.error(e.message || '下载失败，请稍后重试')
   }
+}
+
+// 版本历史里任意附件（申报书/佐证材料）都用通用按附件下载接口
+async function handleDownloadAttachment(file) {
+  try {
+    await downloadEvidenceFile(teamId, file.attachment_id, file.file_name)
+  } catch (e) {
+    ElMessage.error(e.message || '下载失败，请稍后重试')
+  }
+}
+
+function formatSize(size) {
+  if (size == null) return '-'
+  return size >= 1024 * 1024 ? `${(size / 1024 / 1024).toFixed(1)} MB` : `${Math.ceil(size / 1024)} KB`
+}
+
+function formatTime(t) {
+  return t ? String(t).replace('T', ' ').slice(0, 16) : '—'
 }
 
 async function openMemberDialog(m) {
@@ -283,6 +301,51 @@ onMounted(fetchDetail)
           <el-empty v-else description="该队伍还没有上传申报书" :image-size="72" />
         </el-card>
       </div>
+
+      <!-- 版本历史：申报是多版本的，驳回后重新提交，之前版本的材料仍可追溯 -->
+      <el-card v-if="team.versions.length" class="history-card" shadow="never">
+        <template #header>
+          <div class="card-head">
+            <span class="card-head-icon head-icon--doc"><el-icon :size="15"><Clock /></el-icon></span>
+            <span>版本历史</span>
+            <el-tag size="small" effect="plain" round class="count-tag">{{ team.versions.length }} 个版本</el-tag>
+          </div>
+        </template>
+        <div v-for="v in team.versions" :key="v.version_id" class="version-block">
+          <div class="version-head">
+            <span class="version-chip">{{ v.version_no }}</span>
+            <el-tag v-if="v.is_latest" type="primary" size="small" effect="light" round>当前版本</el-tag>
+            <span class="version-remark">{{ v.remark || '—' }}</span>
+            <span class="version-time">{{ formatTime(v.create_time) }}</span>
+          </div>
+          <div v-if="v.files.length" class="version-files">
+            <div
+              v-for="f in v.files"
+              :key="f.attachment_id"
+              class="version-file"
+              :class="{ 'version-file--deleted': f.is_deleted }"
+            >
+              <el-tag :type="f.tag === '申报书' ? 'primary' : 'info'" size="small" effect="plain">
+                {{ f.tag || '附件' }}
+              </el-tag>
+              <span class="vf-name" :title="f.file_name">{{ f.file_name }}</span>
+              <span class="vf-size">{{ formatSize(f.file_size) }}</span>
+              <span v-if="f.is_deleted" class="vf-deleted">已删除</span>
+              <el-button
+                v-else
+                link
+                type="primary"
+                size="small"
+                :icon="Download"
+                @click="handleDownloadAttachment(f)"
+              >
+                下载
+              </el-button>
+            </div>
+          </div>
+          <div v-else class="version-empty">该版本下暂无附件</div>
+        </div>
+      </el-card>
     </template>
 
     <!-- 成员信息弹窗 -->
@@ -785,6 +848,103 @@ onMounted(fetchDetail)
   font-size: 12px;
   color: #9ca3af;
   text-align: center;
+}
+
+/* 版本历史 */
+.history-card {
+  margin-top: 16px;
+  border: none;
+  border-radius: 16px;
+  box-shadow: 0 8px 28px rgba(23, 37, 90, 0.08);
+}
+
+.version-block {
+  padding: 14px 16px;
+  background: #f8fafc;
+  border-radius: 12px;
+}
+
+.version-block + .version-block {
+  margin-top: 12px;
+}
+
+.version-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.version-chip {
+  padding: 2px 12px;
+  border-radius: 999px;
+  background: #1d4ed8;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.version-remark {
+  flex: 1;
+  font-size: 13px;
+  color: #6b7280;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.version-time {
+  font-size: 12px;
+  color: #9ca3af;
+  flex-shrink: 0;
+}
+
+.version-files {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.version-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  background: #fff;
+  border-radius: 8px;
+}
+
+.version-file--deleted {
+  opacity: 0.55;
+}
+
+.vf-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: #374151;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vf-size {
+  font-size: 12px;
+  color: #9ca3af;
+  flex-shrink: 0;
+}
+
+.vf-deleted {
+  font-size: 12px;
+  color: #b91c1c;
+  flex-shrink: 0;
+}
+
+.version-empty {
+  margin-top: 10px;
+  font-size: 12px;
+  color: #9ca3af;
 }
 
 /* 审核弹窗 */

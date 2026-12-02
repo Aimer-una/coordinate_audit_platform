@@ -108,18 +108,23 @@ async function handleShenbaoUpload() {
 }
 
 async function handleShenbaoDelete() {
+  // 被驳回状态下删除不改变状态（驳回结论保留），只有正常提交状态才退回草稿
+  const rejected = view.value?.team?.apply_status === 'teacher_reject'
+  const confirmMsg = rejected
+    ? '这是被驳回的申报书，删除后申报状态仍为「已驳回」，修改好后重新上传提交即可。确认删除？'
+    : '删除后申报状态将退回「草稿」，确认删除？'
   try {
-    await ElMessageBox.confirm(
-      '删除后申报状态将退回「草稿」，确认删除？',
-      '删除申报书',
-      { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' },
-    )
+    await ElMessageBox.confirm(confirmMsg, '删除申报书', {
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
   } catch {
     return
   }
   try {
     view.value = await deleteShenbaoDocument(view.value.team.id)
-    ElMessage.success('申报书已删除，申报状态已退回「草稿」')
+    ElMessage.success(rejected ? '申报书已删除，可直接上传修改后的新申报书' : '申报书已删除，申报状态已退回「草稿」')
   } catch {
     // 错误提示已在拦截器里弹出
   }

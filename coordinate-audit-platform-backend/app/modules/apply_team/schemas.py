@@ -104,6 +104,28 @@ class TeacherTeamShenbaoItem(BaseModel):
     version_no: str
 
 
+class TeacherVersionFileItem(BaseModel):
+    """版本历史中的附件条目（含已软删除的，前端灰显）"""
+
+    attachment_id: int
+    file_name: str
+    file_size: int
+    file_type: str
+    tag: str | None
+    is_deleted: int
+
+
+class TeacherVersionHistoryItem(BaseModel):
+    """老师视角-队伍的历史版本（每次上传申报书都是一个新版本）"""
+
+    version_id: int
+    version_no: str
+    remark: str | None
+    create_time: datetime
+    is_latest: int
+    files: list[TeacherVersionFileItem]
+
+
 class TeacherTeamItem(BaseModel):
     """指导老师视角的队伍（含审核所需信息）"""
 
@@ -116,6 +138,8 @@ class TeacherTeamItem(BaseModel):
     comp_phase: str
     members: list[MyTeamMemberItem]
     shenbao: TeacherTeamShenbaoItem | None
+    zuozheng: list[ApplicationZuozhengItem] = []
+    versions: list[TeacherVersionHistoryItem] = []
     create_time: datetime
 
 

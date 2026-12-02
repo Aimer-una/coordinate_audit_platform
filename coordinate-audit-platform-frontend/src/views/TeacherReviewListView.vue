@@ -9,11 +9,12 @@ const loading = ref(false)
 const teams = ref([])
 const activeStatus = ref('submitted')
 
-// 状态过滤 tab：submitted 是待审核，放最前面；草稿是学生还没提交，老师端不展示
+// 状态过滤 tab：submitted 是待审核，放最前面；草稿=学生还没提交，老师能看到才能及时提醒
 const STATUS_TABS = [
   { value: 'submitted', label: '待审核' },
   { value: 'teacher_pass', label: '已通过' },
   { value: 'teacher_reject', label: '已驳回' },
+  { value: 'draft', label: '草稿中' },
   { value: '', label: '全部' },
 ]
 
@@ -41,9 +42,7 @@ const PHASE = {
 async function fetchList() {
   loading.value = true
   try {
-    const list = await listTeacherTeams(activeStatus.value || undefined)
-    // 草稿队伍学生还没提交申报，老师端不展示
-    teams.value = list.filter((t) => t.apply_status !== 'draft')
+    teams.value = await listTeacherTeams(activeStatus.value || undefined)
   } catch {
     // 错误提示已在拦截器里弹出
   } finally {

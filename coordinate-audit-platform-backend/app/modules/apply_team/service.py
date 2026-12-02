@@ -24,6 +24,8 @@ from app.modules.apply_team.schemas import (
     TeacherTeamItem,
     MemberDetailItem,
     TeacherTeamShenbaoItem,
+    TeacherVersionFileItem,
+    TeacherVersionHistoryItem,
     MyTeamItem,
     MyTeamMemberItem,
     TeamCreateRequest,
@@ -350,7 +352,11 @@ async def upload_shenbao(db: AsyncSession, user: SysUser, team_id: int, file: Up
 
 
 async def delete_shenbao(db: AsyncSession, user: SysUser, team_id: int) -> ApplicationView:
-    """队长删除申报书：软删除附件（MinIO 对象保留可恢复），队伍状态 submitted → draft"""
+    """队长删除申报书：软删除附件（RustFS 对象保留可恢复）。
+
+    状态变化：submitted → draft；teacher_reject 保持不变——驳回是老师的审核结论，
+    学生删除材料不应抹掉它（驳回理由也要留着给学生看），重新上传新申报书才回到 submitted。
+    """
     team = await repository.get_by_id(db, team_id)
     if team is None or team.is_deleted == 1:
         raise NotFoundError("队伍不存在")
@@ -367,10 +373,15 @@ async def delete_shenbao(db: AsyncSession, user: SysUser, team_id: int) -> Appli
     if shenbao is None:
         raise BadRequestError("当前没有可删除的申报书")
     await attachment_repository.soft_delete(db, shenbao)
-    team.apply_status = "draft"
-    team.reject_reason = None
+    was_rejected = team.apply_status == "teacher_reject"
+    if not was_rejected:
+        team.apply_status = "draft"
+        team.reject_reason = None
     await db.commit()
-    logger.info("队伍 %d 的申报书已删除，状态 → draft", team.id)
+    if was_rejected:
+        logger.info("队伍 %d 删除被驳回的申报书，状态保持 teacher_reject（驳回理由保留）", team.id)
+    else:
+        logger.info("队伍 %d 的申报书已删除，状态 → draft", team.id)
     return await get_application(db, user, team.comp_id)
 
 
@@ -505,6 +516,41 @@ async def _teacher_team_item(db: AsyncSession, team: ApplyTeam) -> TeacherTeamIt
             file_size=shenbao.file_size,
             version_no=version.version_no if version else "",
         )
+    zuozheng_rows = await attachment_repository.list_current_zuozheng(db, team.id)
+    zuozheng_items = [
+        ApplicationZuozhengItem(
+            attachment_id=a.id,
+            file_name=a.file_name,
+            file_size=a.file_size,
+            file_type=a.file_type,
+            create_time=a.create_time,
+        )
+        for a in zuozheng_rows
+    ]
+    # 版本历史：申报是多版本的，驳回后重新提交，之前版本的申报书/佐证材料仍要能追溯
+    version_items: list[TeacherVersionHistoryItem] = []
+    for v in await version_repository.list_by_team(db, team.id):
+        atts = await attachment_repository.list_by_version(db, v.id)
+        version_items.append(
+            TeacherVersionHistoryItem(
+                version_id=v.id,
+                version_no=v.version_no,
+                remark=v.remark,
+                create_time=v.create_time,
+                is_latest=v.is_latest,
+                files=[
+                    TeacherVersionFileItem(
+                        attachment_id=a.id,
+                        file_name=a.file_name,
+                        file_size=a.file_size,
+                        file_type=a.file_type,
+                        tag=a.tag,
+                        is_deleted=a.is_deleted,
+                    )
+                    for a in atts
+                ],
+            )
+        )
     return TeacherTeamItem(
         id=team.id,
         team_name=team.team_name,
@@ -515,6 +561,8 @@ async def _teacher_team_item(db: AsyncSession, team: ApplyTeam) -> TeacherTeamIt
         comp_phase=comp.phase if comp is not None else "未知",
         members=members,
         shenbao=shenbao_item,
+        zuozheng=zuozheng_items,
+        versions=version_items,
         create_time=team.create_time,
     )
 
