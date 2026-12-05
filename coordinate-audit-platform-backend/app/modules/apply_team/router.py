@@ -1,6 +1,9 @@
-from fastapi import APIRouter, File, UploadFile
+import json
+
+from fastapi import APIRouter, File, Form, UploadFile
 
 from app.core.deps import DB, CurrentUser
+from app.core.exceptions import BadRequestError
 from app.modules.apply_team import service
 from app.modules.apply_team.schemas import (
     ApplicationView,
@@ -77,10 +80,20 @@ async def submit_application(
     # UploadFile 默认是必填，必须用 File(default=None) 才能声明成可选（不带该字段时不传申报书）
     shenbao: UploadFile | None = File(default=None),
     files: list[UploadFile] | None = File(default=None),
+    # 保留当前版本里哪些佐证材料：JSON 数组字符串，如 "[2,3]"；"[]" 一份不留；不传 = 全部保留
+    keep_ids: str | None = Form(default=None),
 ):
-    """队长提交申报（按需）：申报书可选（不传则沿用当前的），佐证材料可选；
-    当前版本里的佐证材料自动带到新版本。状态 → submitted"""
-    return await service.submit_application(db, user, team_id, shenbao, files)
+    """队长提交申报（学生端所有编辑合并成这一次请求）：申报书可选（不传则沿用当前的），
+    佐证材料 = keep_ids 指定的现有材料 + files 新上传的。状态 → submitted"""
+    parsed_keep: list[int] | None = None
+    if keep_ids is not None and keep_ids.strip() != "":
+        try:
+            parsed_keep = json.loads(keep_ids)
+        except json.JSONDecodeError as exc:
+            raise BadRequestError("keep_ids 格式不正确，应为 JSON 数组") from exc
+        if not isinstance(parsed_keep, list) or not all(isinstance(i, int) for i in parsed_keep):
+            raise BadRequestError("keep_ids 格式不正确，应为整数数组")
+    return await service.submit_application(db, user, team_id, shenbao, files, parsed_keep)
 
 
 @router.get("/{team_id}/application/document")
@@ -89,30 +102,7 @@ async def download_shenbao(team_id: int, db: DB, user: CurrentUser):
     return await service.download_shenbao(db, user, team_id)
 
 
-@router.delete("/{team_id}/application/document", response_model=ApplicationView)
-async def delete_shenbao(team_id: int, db: DB, user: CurrentUser):
-    """队长删除申报书（队伍状态 submitted → draft）"""
-    return await service.delete_shenbao(db, user, team_id)
-
-
-@router.post("/{team_id}/application/evidence", response_model=ApplicationView)
-async def upload_zuozheng(
-    team_id: int,
-    db: DB,
-    user: CurrentUser,
-    files: list[UploadFile],
-):
-    """队长上传佐证材料（可多个文件，挂到当前最新版本下）"""
-    return await service.upload_zuozheng(db, user, team_id, files)
-
-
 @router.get("/{team_id}/application/evidence/{attachment_id}")
 async def download_zuozheng(team_id: int, attachment_id: int, db: DB, user: CurrentUser):
     """下载一份佐证材料（队长/队友/指导老师都可下载）"""
     return await service.download_attachment_by_id(db, user, team_id, attachment_id)
-
-
-@router.delete("/{team_id}/application/evidence/{attachment_id}", response_model=ApplicationView)
-async def delete_zuozheng(team_id: int, attachment_id: int, db: DB, user: CurrentUser):
-    """队长删除一份佐证材料"""
-    return await service.delete_zuozheng(db, user, team_id, attachment_id)

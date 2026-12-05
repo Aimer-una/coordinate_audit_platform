@@ -1,16 +1,13 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Download, Lock, UploadFilled } from '@element-plus/icons-vue'
+import { Lock, UploadFilled } from '@element-plus/icons-vue'
 import {
-  deleteEvidenceFile,
-  deleteShenbaoDocument,
   downloadEvidenceFile,
   downloadShenbaoDocument,
   getApplication,
   submitApplication,
-  uploadEvidenceFiles,
 } from '@/api/application'
 
 const route = useRoute()
@@ -18,35 +15,50 @@ const router = useRouter()
 const compId = Number(route.params.compId)
 
 const loading = ref(false)
-const view = ref(null) // 后端聚合视图：comp + team + shenbao + zuozheng
-const pickedShenbao = ref(null) // 待上传的申报书
-const pendingEvidence = ref([]) // 待上传的佐证材料列表（可继续添加）
+const view = ref(null) // 后端聚合视图：comp + team + shenbao + zuozheng（已落库的当前版本）
 const uploading = ref(false)
-const evidenceUploading = ref(false)
 const downloadingId = ref(null)
+
+// ---- 本地编辑状态：只存在浏览器里，点提交才落库 ----
+const pickedShenbao = ref(null) // 新选的申报书文件（替换当前的）
+const shenbaoRemoved = ref(false) // 是否在本地移除了当前申报书
+const removedEvidenceIds = ref([]) // 本地移除的现有佐证材料 attachment_id
+const pendingEvidence = ref([]) // 本地新增的佐证材料文件
 
 const isLeader = computed(() => view.value?.team?.my_role === 'leader')
 const applyStatus = computed(() => view.value?.team?.apply_status ?? null)
-const shenbao = computed(() => view.value?.shenbao ?? null)
-const zuozheng = computed(() => view.value?.zuozheng ?? [])
 const phaseEditable = computed(() => view.value?.comp_phase === '报名中')
-// 可提交申报：队长 + 报名期内 + 未在审核中（草稿 / 被驳回）
-const canSubmit = computed(
+// 可编辑：队长 + 报名期内 + 未在审核中（草稿 / 被驳回）。已提交状态下只能查看，要改等老师驳回
+const canEdit = computed(
   () => isLeader.value && phaseEditable.value && ['draft', 'teacher_reject'].includes(applyStatus.value),
 )
-// 可编辑佐证材料：待提交时（随申报一起提交）或已提交时（单独补充）
-const canEditEvidence = computed(() => canSubmit.value || applyStatus.value === 'submitted')
-// 被驳回：申报书和佐证材料都原地修改，改完点“重新提交”；此时不必重选申报书
 const isRejected = computed(() => applyStatus.value === 'teacher_reject')
-// 现在的申报书是否可以被替换/移除（已有申报书、且不在审核中）
-const canReplaceShenbao = computed(() => canSubmit.value && !!shenbao.value)
+
+// 页面展示用的申报书：本地移除后就不显示（数据库里还在，提交时才真正不带它）
+const shownShenbao = computed(() => (shenbaoRemoved.value ? null : (view.value?.shenbao ?? null)))
+// 页面展示用的佐证材料：去掉本地移除的
+const shownZuozheng = computed(() =>
+  (view.value?.zuozheng ?? []).filter((a) => !removedEvidenceIds.value.includes(a.attachment_id)),
+)
+// 提交后新版本里实际会有的佐证材料份数（用于提交前预览）
+const resultEvidenceCount = computed(() => shownZuozheng.value.length + pendingEvidence.value.length)
+// 有没有未提交的修改（用于离开提示和提交按钮禁用）
+const hasChanges = computed(
+  () =>
+    shenbaoRemoved.value ||
+    removedEvidenceIds.value.length > 0 ||
+    pendingEvidence.value.length > 0 ||
+    pickedShenbao.value !== null,
+)
+// 没有可提交的申报书：当前申报书被移除/不存在，且没选新文件
+const missingShenbao = computed(() => !pickedShenbao.value && !shownShenbao.value)
 
 const ROLE = {
   leader: { label: '队长', type: 'primary' },
   member: { label: '队友', type: 'info' },
   teacher: { label: '指导老师', type: 'success' },
 }
-// 与后端 apply_team.apply_status 状态机保持一致，缺一个状态就会错误显示成“未创建”
+// 与后端 apply_team.apply_status 状态机保持一致，缺一个状态就会错误显示成未创建
 const APPLY_STATUS = {
   draft: { label: '草稿（未提交）', type: 'info' },
   submitted: { label: '已提交申报，等待指导老师审核', type: 'warning' },
@@ -62,28 +74,19 @@ const formatSize = (size) => {
 }
 const formatTime = (v) => (v ? v.replace('T', ' ').slice(0, 19) : '')
 
-function onShenbaoChange(file) {
-  pickedShenbao.value = file.raw
-}
-
-// 佐证材料：选择即加入待上传列表，可继续点“添加”补传
-function onEvidenceChange(file, files) {
-  const dup = pendingEvidence.value.some((f) => f.name === file.name)
-  if (dup) {
-    ElMessage.warning(`文件 ${file.name} 已在待上传列表中`)
-    return
-  }
-  pendingEvidence.value.push(file.raw)
-}
-
-function removePending(index) {
-  pendingEvidence.value.splice(index, 1)
+// 每次重新拉取后端数据后，清空本地编辑状态
+function resetLocalEdits() {
+  pickedShenbao.value = null
+  shenbaoRemoved.value = false
+  removedEvidenceIds.value = []
+  pendingEvidence.value = []
 }
 
 async function fetchView() {
   loading.value = true
   try {
     view.value = await getApplication(compId)
+    resetLocalEdits()
   } catch {
     // 错误提示已在拦截器里弹出（如比赛不存在）
   } finally {
@@ -91,18 +94,63 @@ async function fetchView() {
   }
 }
 
-// 统一提交：申报书（没选新的就沿用当前的）+ 新增的佐证材料，一次请求提交，状态 → submitted
+function onShenbaoChange(file) {
+  pickedShenbao.value = file.raw
+  // 选了新文件就等于不再处于「已移除」状态
+  shenbaoRemoved.value = false
+}
+
+// 本地移除当前申报书（不调接口）
+function removeShenbao() {
+  shenbaoRemoved.value = true
+  pickedShenbao.value = null
+}
+
+// 撤销本地移除申报书
+function restoreShenbao() {
+  shenbaoRemoved.value = false
+  pickedShenbao.value = null
+}
+
+// 选了新文件后想换一个：清掉当前选择，上传区会重新出现
+function pickShenbaoAgain() {
+  pickedShenbao.value = null
+}
+
+// 佐证材料：选择即加入本地待提交列表
+function onEvidenceChange(file) {
+  const dup = pendingEvidence.value.some((f) => f.name === file.name)
+  if (dup) {
+    ElMessage.warning(`文件 ${file.name} 已在待提交列表中`)
+    return
+  }
+  pendingEvidence.value.push(file.raw)
+}
+
+// 本地移除一份已有的佐证材料（不调接口）
+function removeEvidence(att) {
+  if (!removedEvidenceIds.value.includes(att.attachment_id)) {
+    removedEvidenceIds.value.push(att.attachment_id)
+  }
+}
+
+// 把本地新增的某个文件从待提交列表拿掉
+function removePending(index) {
+  pendingEvidence.value.splice(index, 1)
+}
+
+// 统一提交：把本地所有编辑一次发给后端，由后端生成新版本。状态 → submitted
 async function handleSubmitApplication() {
-  // 只有“既没选新申报书、当前也没有申报书”时才拦（首次提交）
-  if (!pickedShenbao.value && !shenbao.value) {
+  if (missingShenbao.value) {
     ElMessage.warning('申报书是必传的，请先选择申报书文件')
     return
   }
-  const count = pendingEvidence.value.length
-  const parts = []
-  parts.push(pickedShenbao.value ? `申报书（已更换为新文件）` : `申报书（沿用当前文件）`)
-  parts.push(`佐证材料 现有 ${zuozheng.value.length} 份${count ? ` + 新增 ${count} 份` : ''}`)
-  const msg = `即将${isRejected.value ? '重新' : ''}提交：${parts.join('，')}。提交后队伍申报状态变为「已提交」，确认？`
+  // 只有一次点击“提交”才会真正落库，所以这里把最终内容讲清楚
+  const shenbaoDesc = pickedShenbao.value ? `更换为新文件` : `沿用当前文件`
+  const evidenceDesc = `保留现有 ${shownZuozheng.value.length} 份${
+    pendingEvidence.value.length ? `，新增 ${pendingEvidence.value.length} 份` : ''
+  }`
+  const msg = `即将${isRejected.value ? '重新' : ''}提交：申报书（${shenbaoDesc}），佐证材料（${evidenceDesc}）。提交后生成新的版本，队伍申报状态变为「已提交」，确认？`
   try {
     await ElMessageBox.confirm(msg, isRejected.value ? '重新提交申报' : '提交申报', {
       confirmButtonText: isRejected.value ? '重新提交' : '提交申报',
@@ -114,67 +162,20 @@ async function handleSubmitApplication() {
   }
   uploading.value = true
   try {
+    // keep_ids：当前版本里要保留的佐证材料 id（去掉本地移除的）。一份都不留时是空数组
+    const keepIds = shownZuozheng.value.map((a) => a.attachment_id)
     view.value = await submitApplication(
       view.value.team.id,
       pickedShenbao.value || null,
       pendingEvidence.value,
+      keepIds,
     )
+    resetLocalEdits()
     ElMessage.success('申报已提交，等待指导老师审核')
-    pickedShenbao.value = null
-    pendingEvidence.value = []
   } catch {
     // 错误提示已在拦截器里弹出
   } finally {
     uploading.value = false
-  }
-}
-
-async function handleShenbaoDelete() {
-  // 移除申报书只影响申报书自己，佐证材料留在当前版本里不动
-  const rejected = isRejected.value
-  const confirmMsg = rejected
-    ? '移除后申报状态仍为「已驳回」，佐证材料会保留。之后选择新的申报书再重新提交即可。确认移除？'
-    : '移除后申报状态将退回「草稿」，佐证材料会保留。确认移除？'
-  try {
-    await ElMessageBox.confirm(confirmMsg, '移除申报书', {
-      confirmButtonText: '移除',
-      cancelButtonText: '取消',
-      type: 'warning',
-    })
-  } catch {
-    return
-  }
-  try {
-    view.value = await deleteShenbaoDocument(view.value.team.id)
-    ElMessage.success(rejected ? '申报书已移除，佐证材料已保留' : '申报书已移除，申报状态已退回「草稿」')
-  } catch {
-    // 错误提示已在拦截器里弹出
-  }
-}
-
-async function handleEvidenceUpload() {
-  if (pendingEvidence.value.length === 0) {
-    ElMessage.warning('请先选择至少一个佐证材料文件')
-    return
-  }
-  try {
-    await ElMessageBox.confirm(
-      `将上传 ${pendingEvidence.value.length} 个佐证材料文件，确认？`,
-      '上传佐证材料',
-      { confirmButtonText: '上传', cancelButtonText: '取消', type: 'info' },
-    )
-  } catch {
-    return
-  }
-  evidenceUploading.value = true
-  try {
-    view.value = await uploadEvidenceFiles(view.value.team.id, pendingEvidence.value)
-    ElMessage.success('佐证材料上传成功')
-    pendingEvidence.value = []
-  } catch {
-    // 错误提示已在拦截器里弹出
-  } finally {
-    evidenceUploading.value = false
   }
 }
 
@@ -189,24 +190,6 @@ async function handleShenbaoDownload() {
   }
 }
 
-async function handleEvidenceDelete(att) {
-  try {
-    await ElMessageBox.confirm(
-      `确认删除佐证材料「${att.file_name}」？`,
-      '删除佐证材料',
-      { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' },
-    )
-  } catch {
-    return
-  }
-  try {
-    view.value = await deleteEvidenceFile(view.value.team.id, att.attachment_id)
-    ElMessage.success('佐证材料已删除')
-  } catch {
-    // 错误提示已在拦截器里弹出
-  }
-}
-
 async function handleDownload(att) {
   downloadingId.value = att.attachment_id
   try {
@@ -218,7 +201,35 @@ async function handleDownload(att) {
   }
 }
 
-onMounted(fetchView)
+// 有未提交的修改时，离开页面（站内跳转 / 关闭标签）前提醒
+onBeforeRouteLeave(async () => {
+  if (!hasChanges.value) return true
+  try {
+    await ElMessageBox.confirm('你有未提交的修改，离开后这些修改会丢失。确定离开？', '未提交的修改', {
+      confirmButtonText: '确定离开',
+      cancelButtonText: '留在此页',
+      type: 'warning',
+    })
+    return true
+  } catch {
+    return false
+  }
+})
+
+function beforeUnload(e) {
+  if (!hasChanges.value) return
+  e.preventDefault()
+  e.returnValue = ''
+}
+
+onMounted(() => {
+  fetchView()
+  window.addEventListener('beforeunload', beforeUnload)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', beforeUnload)
+})
 </script>
 
 <template>
@@ -290,38 +301,66 @@ onMounted(fetchView)
         </el-alert>
       </el-card>
 
-      <!-- 申报书 -->
+      <!-- 申报书：移除 / 更换都只是本地操作，点「提交申报」才落库 -->
       <el-card class="panel" shadow="never">
         <div class="card-header">
           <div class="header-text">
             <h3 class="section-title">申报书</h3>
+            <p v-if="canEdit" class="section-sub">必传。更换或移除后，点下方「提交申报」才会生效</p>
           </div>
         </div>
 
-        <div v-if="shenbao" class="file-row">
+        <!-- 三种状态互斥：选了新文件 → 只显示新文件；否则有旧文件 → 显示旧文件；被移除 → 提示 -->
+        <div v-if="pickedShenbao" class="file-row file-row--pending">
+          <el-icon class="file-icon"><UploadFilled /></el-icon>
+          <div class="file-info">
+            <div class="file-name">{{ pickedShenbao.name }}</div>
+            <div class="file-meta">{{ formatSize(pickedShenbao.size) }} · 新申报书，提交后生效</div>
+          </div>
+          <div class="file-actions">
+            <el-button link type="primary" @click="pickShenbaoAgain">重新选择</el-button>
+            <el-button v-if="view.shenbao" link @click="restoreShenbao">恢复原文件</el-button>
+            <el-button v-else link type="danger" @click="pickedShenbao = null">取消选择</el-button>
+          </div>
+        </div>
+
+        <div v-else-if="shownShenbao" class="file-row">
           <el-icon class="file-icon"><Lock /></el-icon>
           <div class="file-info">
-            <div class="file-name">{{ shenbao.file_name }}</div>
+            <div class="file-name">{{ shownShenbao.file_name }}</div>
             <div class="file-meta">
-              {{ formatSize(shenbao.file_size) }} · 版本 {{ shenbao.version_no }} ·
-              上传时间 {{ formatTime(shenbao.create_time) }}
+              {{ formatSize(shownShenbao.file_size) }} · 版本 {{ shownShenbao.version_no }} ·
+              上传时间 {{ formatTime(shownShenbao.create_time) }}
             </div>
           </div>
           <div class="file-actions">
             <el-button :loading="downloadingId === 'shenbao'" @click="handleShenbaoDownload">
               下载到本地
             </el-button>
-            <el-button v-if="isLeader && phaseEditable" type="danger" plain @click="handleShenbaoDelete">
-              移除申报书
-            </el-button>
+            <el-button v-if="canEdit" type="danger" plain @click="removeShenbao">移除</el-button>
           </div>
         </div>
 
-        <!-- 已有申报书且可修改（草稿/被驳回）：可以直接选新文件替换，不用先删再传 -->
+        <!-- 申报书被本地移除：提示并给撤销入口 -->
+        <el-alert
+          v-else-if="shenbaoRemoved && view.shenbao"
+          class="local-alert"
+          type="warning"
+          :closable="false"
+          show-icon
+        >
+          <template #title>申报书已移除（尚未提交）</template>
+          <div class="local-alert-body">
+            可以在下方选择新的申报书；
+            <el-button link type="primary" size="small" @click="restoreShenbao">撤销移除</el-button>
+          </div>
+        </el-alert>
+
+        <!-- 可编辑且当前没有选中的新文件：选申报书（首次提交必选；被驳回时不换就不用选） -->
         <el-upload
-          v-if="canReplaceShenbao"
+          v-if="canEdit && !pickedShenbao"
           drag
-          class="upload-area upload-area--replace"
+          class="upload-area"
           :auto-upload="false"
           :show-file-list="false"
           :on-change="onShenbaoChange"
@@ -329,100 +368,43 @@ onMounted(fetchView)
         >
           <el-icon class="upload-icon"><UploadFilled /></el-icon>
           <div class="upload-text">
-            {{ pickedShenbao ? `将替换为：${pickedShenbao.name}` : '需要修改申报书？拖拽或点击选择新文件（不选则沿用当前申报书）' }}
+            {{ shownShenbao ? '更换申报书：拖拽新文件到这里，或点击选择（不换就不用选）' : '申报书（必传）：拖拽文件到这里，或点击选择' }}
           </div>
           <div class="upload-hint">仅支持 pdf / doc / docx / jpg / png，不超过 20MB</div>
         </el-upload>
 
-        <template v-if="!shenbao">
-          <!-- 还没有申报书：首次提交（草稿）才需要选 -->
-          <el-upload
-            v-if="canSubmit"
-            drag
-            class="upload-area"
-            :auto-upload="false"
-            :show-file-list="false"
-            :on-change="onShenbaoChange"
-            accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
-          >
-            <el-icon class="upload-icon"><UploadFilled /></el-icon>
-            <div class="upload-text">
-              {{ pickedShenbao ? pickedShenbao.name : '申报书（必传）：拖拽文件到这里，或点击选择' }}
-            </div>
-            <div class="upload-hint">仅支持 pdf / doc / docx / jpg / png，不超过 20MB</div>
-          </el-upload>
-          <el-upload
-            v-else-if="isLeader"
-            drag
-            class="upload-area"
-            :auto-upload="false"
-            :show-file-list="false"
-            disabled
-          >
-            <el-icon class="upload-icon"><UploadFilled /></el-icon>
-            <div class="upload-text">当前状态不可提交申报材料</div>
-          </el-upload>
-          <div v-if="!isLeader" class="leader-hint">队长尚未上传申报书，队员可在上传后下载查看</div>
-        </template>
+        <!-- 不可编辑：没有任何申报书时的说明 -->
+        <div v-if="!canEdit && !shownShenbao" class="leader-hint">
+          {{ isLeader ? '当前状态不可提交申报材料' : '队长尚未上传申报书，队员可在上传后下载查看' }}
+        </div>
 
         <div v-if="!phaseEditable" class="phase-hint">
           该比赛已过申报期，申报材料不可上传或修改
         </div>
       </el-card>
 
-      <!-- 佐证材料 -->
+      <!-- 佐证材料：移除 / 新增都只是本地操作，点「提交申报」才落库 -->
       <el-card class="panel" shadow="never">
         <div class="card-header">
           <div class="header-text">
             <h3 class="section-title">佐证材料</h3>
             <p class="section-sub">
-              选填。{{ isRejected ? '可以直接增删，改完点下方「重新提交」；原来被驳回的那一版老师仍能看到' : '不影响申报状态，已提交后仍可在申报期内补充或删除' }}
+              <template v-if="canEdit">
+                选填。增删后点下方「提交申报」才会生效，老师看到的仍是上一次提交的内容
+              </template>
+              <template v-else>选填。当前状态不可修改{{ applyStatus === 'submitted' ? '，如需调整请等待指导老师驳回后再修改' : '' }}</template>
             </p>
           </div>
         </div>
 
-        <!-- 队长可编辑时都能选：待提交时随底部按钮一起提交；已提交时走单独的补充上传 -->
-        <el-upload
-          v-if="isLeader && phaseEditable && canEditEvidence"
-          class="evidence-upload"
-          drag
-          multiple
-          :auto-upload="false"
-          :show-file-list="false"
-          :on-change="onEvidenceChange"
-          accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
-        >
-          <el-icon class="upload-icon"><UploadFilled /></el-icon>
-          <div class="upload-text">
-            {{ canSubmit ? '添加佐证材料：选择文件，随申报一起提交' : '补充佐证材料：选择文件加入待上传列表' }}
-          </div>
-          <div class="upload-hint">仅支持 pdf / doc / docx / jpg / png，单个不超过 20MB</div>
-        </el-upload>
-
-        <div v-if="isLeader && phaseEditable && pendingEvidence.length" class="pending-list">
-          <div class="pending-title">待上传的佐证材料（{{ pendingEvidence.length }}）</div>
-          <div v-for="(f, i) in pendingEvidence" :key="f.name + i" class="pending-item">
-            <span class="pending-name">{{ f.name }}（{{ formatSize(f.size) }}）</span>
-            <el-button link type="danger" size="small" @click="removePending(i)">移除</el-button>
-          </div>
-          <el-button
-            v-if="!canSubmit"
-            type="primary"
-            class="evidence-submit"
-            :loading="evidenceUploading"
-            @click="handleEvidenceUpload"
-          >
-            上传 {{ pendingEvidence.length }} 个佐证材料
-          </el-button>
-        </div>
-
+        <!-- 已有的佐证材料（去掉本地移除的） -->
         <el-empty
-          v-if="zuozheng.length === 0"
+          v-if="shownZuozheng.length === 0 && pendingEvidence.length === 0"
           description="还没有佐证材料"
           :image-size="72"
         />
         <div v-else class="evidence-list">
-          <div v-for="att in zuozheng" :key="att.attachment_id" class="file-row">
+          <div v-for="att in shownZuozheng" :key="att.attachment_id" class="file-row">
             <div class="file-info">
               <div class="file-name">{{ att.file_name }}</div>
               <div class="file-meta">
@@ -438,38 +420,72 @@ onMounted(fetchView)
               >
                 下载
               </el-button>
-              <el-button
-                v-if="isLeader && phaseEditable"
-                size="small"
-                type="danger"
-                plain
-                @click="handleEvidenceDelete(att)"
-              >
-                删除
+              <el-button v-if="canEdit" size="small" type="danger" plain @click="removeEvidence(att)">
+                移除
               </el-button>
+            </div>
+          </div>
+
+          <!-- 本地新增、尚未提交的佐证材料 -->
+          <div v-for="(f, i) in pendingEvidence" :key="f.name + i" class="file-row file-row--pending">
+            <el-icon class="file-icon"><UploadFilled /></el-icon>
+            <div class="file-info">
+              <div class="file-name">{{ f.name }}</div>
+              <div class="file-meta">{{ formatSize(f.size) }} · 新文件，提交后生效</div>
+            </div>
+            <div class="file-actions">
+              <el-button size="small" link type="danger" @click="removePending(i)">取消选择</el-button>
             </div>
           </div>
         </div>
 
-        <div v-if="!isLeader && zuozheng.length" class="member-hint">佐证材料由队长上传管理，队员可下载查看</div>
+        <!-- 本地移除记录：可撤销 -->
+        <div v-if="removedEvidenceIds.length" class="removed-bar">
+          已移除 {{ removedEvidenceIds.length }} 份佐证材料（尚未提交）
+          <el-button link type="primary" size="small" @click="removedEvidenceIds = []">全部撤销</el-button>
+        </div>
+
+        <!-- 可编辑时：添加佐证材料 -->
+        <el-upload
+          v-if="canEdit"
+          class="evidence-upload"
+          drag
+          multiple
+          :auto-upload="false"
+          :show-file-list="false"
+          :on-change="onEvidenceChange"
+          accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
+        >
+          <el-icon class="upload-icon"><UploadFilled /></el-icon>
+          <div class="upload-text">添加佐证材料：拖拽文件到这里，或点击选择（可多个）</div>
+          <div class="upload-hint">仅支持 pdf / doc / docx / jpg / png，单个不超过 20MB</div>
+        </el-upload>
+
+        <div v-if="!isLeader && shownZuozheng.length" class="member-hint">佐证材料由队长上传管理，队员可下载查看</div>
       </el-card>
 
-      <!-- 统一提交栏：申报书（可沿用）+ 佐证材料（现有的保留 + 新增的），一个按钮提交 -->
-      <div v-if="canSubmit" class="submit-bar">
+      <!-- 统一提交栏：只在可编辑状态显示；所有本地编辑在这里一次提交 -->
+      <div v-if="canEdit" class="submit-bar">
         <div class="submit-summary">
           <div class="submit-title">{{ isRejected ? '重新提交申报' : '提交申报' }}</div>
           <div class="submit-desc">
             申报书：{{
               pickedShenbao
                 ? `${pickedShenbao.name}（替换当前）`
-                : shenbao
-                  ? `${shenbao.file_name}（沿用）`
+                : shownShenbao
+                  ? `${shownShenbao.file_name}（沿用）`
                   : '尚未选择（必传）'
             }}
-            · 佐证材料：现有 {{ zuozheng.length }} 份<template v-if="pendingEvidence.length"> + 新增 {{ pendingEvidence.length }} 份</template>
+            · 佐证材料：{{ resultEvidenceCount }} 份<template v-if="removedEvidenceIds.length">（已移除 {{ removedEvidenceIds.length }} 份）</template><template v-if="pendingEvidence.length">（新增 {{ pendingEvidence.length }} 份）</template>
           </div>
         </div>
-        <el-button type="primary" size="large" :loading="uploading" @click="handleSubmitApplication">
+        <el-button
+          type="primary"
+          size="large"
+          :loading="uploading"
+          :disabled="missingShenbao"
+          @click="handleSubmitApplication"
+        >
           {{ isRejected ? '重新提交' : '提交申报' }}
         </el-button>
       </div>
@@ -527,12 +543,6 @@ onMounted(fetchView)
   color: #9ca3af;
 }
 
-.pending-title {
-  margin-bottom: 6px;
-  font-size: 12px;
-  color: #6b7280;
-}
-
 .submit-bar {
   display: flex;
   align-items: center;
@@ -543,10 +553,6 @@ onMounted(fetchView)
   border: 1px solid #dbe0fe;
   border-radius: 16px;
   box-shadow: 0 8px 28px rgba(23, 37, 90, 0.08);
-}
-
-.upload-area--replace {
-  margin-top: 12px;
 }
 
 .submit-title {
@@ -668,33 +674,40 @@ onMounted(fetchView)
   margin-top: 4px;
 }
 
-.pending-list {
-  margin-bottom: 14px;
-}
-
-.pending-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 6px 10px;
-  background: #f8fafc;
-  border-radius: 8px;
-  margin-bottom: 6px;
-}
-
-.pending-name {
-  font-size: 13px;
-  color: #374151;
-}
-
-.evidence-submit {
-  width: 100%;
-}
-
 .evidence-list {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+/* 本地新增、尚未提交的文件行：蓝色虚线框，和已落库的区分开 */
+.file-row--pending {
+  border: 1px dashed #93c5fd;
+  border-radius: 10px;
+  background: #eff6ff;
+}
+
+.local-alert {
+  margin-top: 12px;
+  border-radius: 10px;
+}
+
+.local-alert-body {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  color: #6b7280;
+}
+
+.removed-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: #9ca3af;
 }
 
 .member-hint {

@@ -4,32 +4,22 @@ import { getToken } from '@/utils/auth'
 /** 比赛申报页聚合视图：比赛信息 + 我的队伍 + 当前申报书 */
 export const getApplication = (compId) => request.get('/teams/application', { params: { comp_id: compId } })
 
-/** 队长提交申报：申报书可选（不传则沿用当前的），佐证材料可选多文件，状态 → submitted */
-export const submitApplication = (teamId, shenbaoFile, evidenceFiles) => {
+/**
+ * 队长提交申报——学生端所有编辑合并成这一次请求，后端据此生成新版本，状态 → submitted
+ * @param shenbaoFile   新申报书文件；不传则沿用当前版本的申报书
+ * @param evidenceFiles 本次新增的佐证材料文件
+ * @param keepIds       当前版本里要保留的佐证材料 attachment_id；[] 表示一份不留
+ */
+export const submitApplication = (teamId, shenbaoFile, evidenceFiles, keepIds) => {
   const form = new FormData()
   // 没选新申报书时不带这个字段，后端沿用当前版本里的申报书
   if (shenbaoFile) form.append('shenbao', shenbaoFile)
   for (const f of evidenceFiles || []) form.append('files', f)
+  form.append('keep_ids', JSON.stringify(keepIds ?? []))
   return request.post(`/teams/${teamId}/application/submit`, form, {
     headers: { 'Content-Type': 'multipart/form-data' },
   })
 }
-
-/** 删除当前申报书（仅队长），队伍状态回到草稿 */
-export const deleteShenbaoDocument = (teamId) => request.delete(`/teams/${teamId}/application/document`)
-
-/** 队长上传佐证材料（可多个文件，multipart），成功后返回最新的聚合视图 */
-export const uploadEvidenceFiles = (teamId, files) => {
-  const form = new FormData()
-  for (const f of files) form.append('files', f)
-  return request.post(`/teams/${teamId}/application/evidence`, form, {
-    headers: { 'Content-Type': 'multipart/form-data' },
-  })
-}
-
-/** 队长删除一份佐证材料 */
-export const deleteEvidenceFile = (teamId, attachmentId) =>
-  request.delete(`/teams/${teamId}/application/evidence/${attachmentId}`)
 
 /** 通用：带鉴权头下载文件（blob），文件名从 Content-Disposition 解析 */
 async function downloadWithAuth(url, fallbackName) {

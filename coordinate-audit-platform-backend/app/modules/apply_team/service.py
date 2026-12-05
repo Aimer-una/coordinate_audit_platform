@@ -240,30 +240,6 @@ async def get_application(db: AsyncSession, user: SysUser, comp_id: int) -> Appl
     )
 
 
-async def _ensure_leader_in_apply_phase(db: AsyncSession, user: SysUser, team_id: int) -> ApplyTeam:
-    """上传/删除材料的公共校验：队伍存在 → 仅队长（管理员放行）→ 已关联比赛且处于报名中"""
-    team = await repository.get_by_id(db, team_id)
-    if team is None or team.is_deleted == 1:
-        raise NotFoundError("队伍不存在")
-    if user.role != "admin":
-        role = await team_member_repository.get_role(db, team_id, user.id)
-        if role is None:
-            raise ForbiddenError("你不在这个队伍中")
-        if role != "leader":
-            raise ForbiddenError("只有队长可以修改申报材料")
-    if team.comp_id is None:
-        raise BadRequestError("该队伍还没有关联比赛项目，不能上传申报材料")
-    comp = await competition_repository.get_by_id(db, team.comp_id)
-    if (
-        comp is None
-        or comp.is_deleted == 1
-        or comp.status in ("draft", "closed")
-        or comp.phase != "报名中"
-    ):
-        raise BadRequestError("该比赛已过申报期，不能上传或修改申报材料")
-    return team
-
-
 async def _validate_upload_file(file: UploadFile) -> tuple[str, str, bytes]:
     """公共文件校验：类型白名单 + 大小上限，返回 (file_type, content_type, data)"""
     ext = PurePosixPath(file.filename or "").suffix.lower()
@@ -349,246 +325,68 @@ async def _store_attachment(
     return attachment
 
 
+def _copy_record(db: AsyncSession, version: ApplyFileVersion, att: Attachment) -> None:
+    """在新版本里为已有附件建一条记录，指向同一个存储对象（不重复占空间，不 commit）"""
+    db.add(
+        Attachment(
+            version_id=version.id,
+            file_name=att.file_name,
+            file_path=att.file_path,
+            file_type=att.file_type,
+            file_size=att.file_size,
+            tag=att.tag,
+        )
+    )
+
+
 async def submit_application(
     db: AsyncSession,
     user: SysUser,
     team_id: int,
     shenbao_file: UploadFile | None,
     evidence_files: list[UploadFile] | None,
+    keep_ids: list[int] | None,
 ) -> ApplicationView:
-    """队长提交申报（按需提交，不必每次全量重传）。
+    """队长提交申报——学生端所有编辑（移除申报书 / 移除佐证 / 新增佐证）只存在浏览器里，
+    直到点提交才调这一个接口，由它一次性生成新版本。老师只看得到提交的结果，
+    看不到学生改到一半的中间状态。
 
-    生成一个新版本，旧版本整体封存（老师看到的“被驳回的那一版”原样保留），新版本的内容：
-    - 申报书：传了新的用新的；没传则沿用当前版本里的申报书（两者都没有则 400）
-    - 佐证材料：新传的 + 当前版本里现有的，一起去到新版本（不传新的就等于原样保留）
+    新版本的内容：
+    - 申报书：传了新文件用新的；没传则沿用当前版本的申报书；两者都没有则 400
+    - 佐证材料：当前版本里 keep_ids 指定的那些（没传 keep_ids = 全部保留）+ 本次新上传的
+    旧版本整体封存，原封不动留作历史（老师看到的被驳回的那一版是完整的）。
     """
     team = await _ensure_submittable(db, user, team_id)
 
     # 必须在封存旧版本之前把当前内容读出来（封存后按 active 就查不到了）
     current_shenbao = await attachment_repository.get_current_shenbao(db, team.id)
-    kept = await attachment_repository.list_current_zuozheng(db, team.id)
+    current_zuozheng = await attachment_repository.list_current_zuozheng(db, team.id)
     if shenbao_file is None and current_shenbao is None:
         raise BadRequestError("申报书是必传的，请先选择申报书文件")
+    # keep_ids 为空列表表示一份都不留；只有 None 才表示全部保留
+    keep = set(keep_ids) if keep_ids is not None else {a.id for a in current_zuozheng}
+    kept = [a for a in current_zuozheng if a.id in keep]
 
     version = await _open_new_version(db, user, team, "提交申报书")
-    # 旧版本已原封不动地封存留作历史（老师看到的“被驳回的那一版”是完整的），
-    # 这里在新版本里为沿用的文件各建一条记录，指向同一个存储对象，不重复占空间
     for att in kept:
-        db.add(
-            Attachment(
-                version_id=version.id,
-                file_name=att.file_name,
-                file_path=att.file_path,
-                file_type=att.file_type,
-                file_size=att.file_size,
-                tag="佐证材料",
-            )
-        )
-    # 申报书：新的优先，否则沿用当前的（同样复制记录）
+        _copy_record(db, version, att)
     if shenbao_file is not None:
         await _store_attachment(db, version, shenbao_file, "申报书")
-    elif current_shenbao is not None:
-        db.add(
-            Attachment(
-                version_id=version.id,
-                file_name=current_shenbao.file_name,
-                file_path=current_shenbao.file_path,
-                file_type=current_shenbao.file_type,
-                file_size=current_shenbao.file_size,
-                tag="申报书",
-            )
-        )
+    else:
+        _copy_record(db, version, current_shenbao)
     for f in evidence_files or []:
         await _store_attachment(db, version, f, "佐证材料")
     team.apply_status = "submitted"
     team.reject_reason = None
     await db.commit()
     logger.info(
-        "队伍 %d 提交申报（版本 %s）：申报书%s，佐证材料 沿用 %d 份 + 新增 %d 份，状态 → submitted",
+        "队伍 %d 提交申报（版本 %s）：申报书%s，佐证材料 保留 %d/%d 份 + 新增 %d 份，状态 → submitted",
         team.id,
         version.version_no,
         "已更新" if shenbao_file is not None else "沿用原文件",
         len(kept),
+        len(current_zuozheng),
         len(evidence_files or []),
-    )
-    return await get_application(db, user, team.comp_id)
-
-
-async def delete_shenbao(db: AsyncSession, user: SysUser, team_id: int) -> ApplicationView:
-    """队长“删除”申报书：只把申报书自己移出当前版本，佐证材料留在当前版本里不动。
-
-    这样“被驳回后只改申报书”时，学生不用重传一样的佐证材料。
-    申报书记录不删：它被挪进一个 archived 留档版本，老师端永远可以查到。
-    """
-    team = await repository.get_by_id(db, team_id)
-    if team is None or team.is_deleted == 1:
-        raise NotFoundError("队伍不存在")
-    if user.role != "admin":
-        role = await team_member_repository.get_role(db, team_id, user.id)
-        if role is None:
-            raise ForbiddenError("你不在这个队伍中")
-        if role != "leader":
-            raise ForbiddenError("只有队长可以删除申报书")
-
-    if team.apply_status not in ("submitted", "teacher_reject"):
-        raise BadRequestError("当前没有可删除的申报书")
-    shenbao = await attachment_repository.get_current_shenbao(db, team.id)
-    if shenbao is None:
-        raise BadRequestError("当前没有可删除的申报书")
-    version = await version_repository.get_by_id(db, shenbao.version_id)
-    await _move_to_archive(db, user, team, shenbao, version)
-    was_rejected = team.apply_status == "teacher_reject"
-    if not was_rejected:
-        team.apply_status = "draft"
-        team.reject_reason = None
-    await db.commit()
-    logger.info(
-        "队伍 %d 移除申报书（原属版本 %s，文件保留留档），佐证材料保留在当前版本",
-        team.id,
-        version.version_no if version else "?",
-    )
-    return await get_application(db, user, team.comp_id)
-
-
-async def _move_to_archive(
-    db: AsyncSession,
-    user: SysUser,
-    team: ApplyTeam,
-    attachment: Attachment,
-    source_version: ApplyFileVersion | None,
-) -> None:
-    """把一份附件从当前版本挪进一个新的 archived 留档版本（不 commit）。记录原样保留。"""
-    count = await version_repository.count_by_team(db, team.id)
-    removed_version = ApplyFileVersion(
-        team_id=team.id,
-        version_no=f"v{count + 1}",
-        upload_user_id=user.id,
-        remark=f"移除材料（原属 {source_version.version_no}）" if source_version else "移除材料",
-        is_latest=0,
-        status=attachment_repository.STATUS_ARCHIVED,
-    )
-    db.add(removed_version)
-    await db.flush()
-    attachment.version_id = removed_version.id
-
-
-async def download_shenbao(db: AsyncSession, user: SysUser, team_id: int) -> Response:
-    """下载当前申报书（队长/队友/指导老师都可下载）"""
-    team = await repository.get_by_id(db, team_id)
-    if team is None or team.is_deleted == 1:
-        raise NotFoundError("队伍不存在")
-    if user.role != "admin":
-        role = await team_member_repository.get_role(db, team_id, user.id)
-        if role is None:
-            raise ForbiddenError("你不在这个队伍中")
-    shenbao = await attachment_repository.get_current_shenbao(db, team.id)
-    if shenbao is None:
-        raise NotFoundError("还没有上传申报书")
-    data = await run_in_threadpool(storage.get_object_bytes, shenbao.file_path)
-    content_type = next(
-        (ct for label, ct in ALLOWED_EXTS.values() if label == shenbao.file_type),
-        "application/octet-stream",
-    )
-    headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(shenbao.file_name)}"}
-    return Response(content=data, media_type=content_type, headers=headers)
-
-
-async def _fork_version_if_reviewed(
-    db: AsyncSession, user: SysUser, team: ApplyTeam
-) -> ApplyFileVersion | None:
-    """修改佐证材料前调用：如果当前版本老师已经看过了（已提交/被驳回），先复制出一个新版本再改。
-
-    这样“被老师驳回的那一版”原封不动留作历史，学生在新版本上增删佐证。
-    草稿状态（老师还没看过）或没有 active 版本时不需要复制，返回 None 由调用方走原逻辑。
-    """
-    if team.apply_status not in ("submitted", "teacher_reject"):
-        return None
-    current = await attachment_repository.get_latest_version(db, team.id)
-    if current is None:
-        return None
-    # 把当前版本原样封存，再复制出内容相同的新版本
-    shenbao = next((a for a in await attachment_repository.list_by_version(db, current.id) if a.tag == "申报书"), None)
-    zuozheng = await attachment_repository.list_current_zuozheng(db, team.id)
-    version = await _open_new_version(db, user, team, "修改佐证材料")
-    source_atts = ([shenbao] if shenbao else []) + list(zuozheng)
-    for att in source_atts:
-        db.add(
-            Attachment(
-                version_id=version.id,
-                file_name=att.file_name,
-                file_path=att.file_path,
-                file_type=att.file_type,
-                file_size=att.file_size,
-                tag=att.tag,
-            )
-        )
-    await db.flush()
-    return version
-
-
-async def upload_zuozheng(
-    db: AsyncSession, user: SysUser, team_id: int, files: list[UploadFile]
-) -> ApplicationView:
-    """队长补充佐证材料（可多个），挂到当前 active 版本下。
-
-    - 草稿状态：直接加到当前版本（没有版本则先建一个）
-    - 已提交 / 被驳回：老师已经看过当前版本，先复制出一个新版本，旧版本原样留作历史
-    佐证材料不影响队伍申报状态；被驳回状态下改完后点"重新提交"即可。
-    """
-    team = await _ensure_leader_in_apply_phase(db, user, team_id)
-    if not files:
-        raise BadRequestError("请至少选择一个佐证材料文件")
-
-    version = await _fork_version_if_reviewed(db, user, team)
-    if version is None:
-        version = await attachment_repository.get_latest_version(db, team.id)
-    if version is None:
-        version = await _open_new_version(db, user, team, "首次上传材料")
-
-    added = 0
-    for file in files:
-        await _store_attachment(db, version, file, "佐证材料")
-        added += 1
-    await db.commit()
-    logger.info("队伍 %d 上传 %d 份佐证材料到版本 %s", team.id, added, version.version_no)
-    return await get_application(db, user, team.comp_id)
-
-
-async def delete_zuozheng(db: AsyncSession, user: SysUser, team_id: int, attachment_id: int) -> ApplicationView:
-    """队长"删除"一份佐证材料：把它挪进一个归档版本（archived），记录原样保留。
-
-    不是真删——只是从当前提交里移除，老师端版本历史里仍能看到并下载。
-    当前版本老师已经看过（已提交/被驳回）时，会先复制出新版本再移除，旧版本保持原样。
-    """
-    team = await _ensure_leader_in_apply_phase(db, user, team_id)
-    att = await attachment_repository.get_by_id(db, attachment_id)
-    if att is None or att.tag != "佐证材料":
-        raise NotFoundError("佐证材料不存在")
-    old_version = await version_repository.get_by_id(db, att.version_id)
-    # 只能动本队伍当前版本（active）里的材料；已经封存的属于历史，学生不能再动
-    if (
-        old_version is None
-        or old_version.team_id != team.id
-        or old_version.status != attachment_repository.STATUS_ACTIVE
-    ):
-        raise NotFoundError("佐证材料不存在")
-
-    # 当前版本老师看过 → 复制出新版本，之后移除的是新版本里的那一份
-    forked = await _fork_version_if_reviewed(db, user, team)
-    if forked is not None:
-        # 新版本里对应的那条记录（同一个存储文件）才是要移除的
-        copies = await attachment_repository.list_by_version(db, forked.id)
-        att = next((a for a in copies if a.file_path == att.file_path), att)
-        old_version = forked
-
-    await _move_to_archive(db, user, team, att, old_version)
-    await db.commit()
-    logger.info(
-        "队伍 %d 移除佐证材料 %d（%s），原属版本 %s，文件保留留档",
-        team.id,
-        att.id,
-        att.file_name,
-        old_version.version_no,
     )
     return await get_application(db, user, team.comp_id)
 
