@@ -4,10 +4,11 @@ import { getToken } from '@/utils/auth'
 /** 比赛申报页聚合视图：比赛信息 + 我的队伍 + 当前申报书 */
 export const getApplication = (compId) => request.get('/teams/application', { params: { comp_id: compId } })
 
-/** 队长一次性提交申报：申报书（必传）+ 佐证材料（可选多文件），状态 → submitted */
+/** 队长提交申报：申报书可选（不传则沿用当前的），佐证材料可选多文件，状态 → submitted */
 export const submitApplication = (teamId, shenbaoFile, evidenceFiles) => {
   const form = new FormData()
-  form.append('shenbao', shenbaoFile)
+  // 没选新申报书时不带这个字段，后端沿用当前版本里的申报书
+  if (shenbaoFile) form.append('shenbao', shenbaoFile)
   for (const f of evidenceFiles || []) form.append('files', f)
   return request.post(`/teams/${teamId}/application/submit`, form, {
     headers: { 'Content-Type': 'multipart/form-data' },

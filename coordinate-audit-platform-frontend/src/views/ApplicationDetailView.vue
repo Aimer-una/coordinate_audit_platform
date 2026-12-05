@@ -30,12 +30,16 @@ const applyStatus = computed(() => view.value?.team?.apply_status ?? null)
 const shenbao = computed(() => view.value?.shenbao ?? null)
 const zuozheng = computed(() => view.value?.zuozheng ?? [])
 const phaseEditable = computed(() => view.value?.comp_phase === '报名中')
-// 可提交申报：队长 + 报名期内 + 未提交（草稿或被驳回）
+// 可提交申报：队长 + 报名期内 + 未在审核中（草稿 / 被驳回）
 const canSubmit = computed(
   () => isLeader.value && phaseEditable.value && ['draft', 'teacher_reject'].includes(applyStatus.value),
 )
 // 可编辑佐证材料：待提交时（随申报一起提交）或已提交时（单独补充）
 const canEditEvidence = computed(() => canSubmit.value || applyStatus.value === 'submitted')
+// 被驳回：申报书和佐证材料都原地修改，改完点“重新提交”；此时不必重选申报书
+const isRejected = computed(() => applyStatus.value === 'teacher_reject')
+// 现在的申报书是否可以被替换/移除（已有申报书、且不在审核中）
+const canReplaceShenbao = computed(() => canSubmit.value && !!shenbao.value)
 
 const ROLE = {
   leader: { label: '队长', type: 'primary' },
@@ -87,19 +91,21 @@ async function fetchView() {
   }
 }
 
-// 统一提交：申报书（必选）+ 佐证材料（可选多份），一次请求全部提交，状态 → submitted
+// 统一提交：申报书（没选新的就沿用当前的）+ 新增的佐证材料，一次请求提交，状态 → submitted
 async function handleSubmitApplication() {
-  if (!pickedShenbao.value) {
+  // 只有“既没选新申报书、当前也没有申报书”时才拦（首次提交）
+  if (!pickedShenbao.value && !shenbao.value) {
     ElMessage.warning('申报书是必传的，请先选择申报书文件')
     return
   }
   const count = pendingEvidence.value.length
-  const msg = count > 0
-    ? `将上传申报书 1 份和佐证材料 ${count} 份，提交后队伍申报状态变为「已提交」，确认提交？`
-    : '将上传申报书 1 份（未选择佐证材料），提交后队伍申报状态变为「已提交」，确认提交？'
+  const parts = []
+  parts.push(pickedShenbao.value ? `申报书（已更换为新文件）` : `申报书（沿用当前文件）`)
+  parts.push(`佐证材料 现有 ${zuozheng.value.length} 份${count ? ` + 新增 ${count} 份` : ''}`)
+  const msg = `即将${isRejected.value ? '重新' : ''}提交：${parts.join('，')}。提交后队伍申报状态变为「已提交」，确认？`
   try {
-    await ElMessageBox.confirm(msg, '提交申报', {
-      confirmButtonText: '提交申报',
+    await ElMessageBox.confirm(msg, isRejected.value ? '重新提交申报' : '提交申报', {
+      confirmButtonText: isRejected.value ? '重新提交' : '提交申报',
       cancelButtonText: '再检查一下',
       type: 'info',
     })
@@ -108,10 +114,12 @@ async function handleSubmitApplication() {
   }
   uploading.value = true
   try {
-    view.value = await submitApplication(view.value.team.id, pickedShenbao.value, pendingEvidence.value)
-    ElMessage.success(
-      count > 0 ? `申报已提交（含佐证材料 ${count} 份）` : '申报已提交，等待指导老师审核',
+    view.value = await submitApplication(
+      view.value.team.id,
+      pickedShenbao.value || null,
+      pendingEvidence.value,
     )
+    ElMessage.success('申报已提交，等待指导老师审核')
     pickedShenbao.value = null
     pendingEvidence.value = []
   } catch {
@@ -122,14 +130,14 @@ async function handleSubmitApplication() {
 }
 
 async function handleShenbaoDelete() {
-  // 被驳回状态下删除不改变状态（驳回结论保留），只有正常提交状态才退回草稿
-  const rejected = view.value?.team?.apply_status === 'teacher_reject'
+  // 移除申报书只影响申报书自己，佐证材料留在当前版本里不动
+  const rejected = isRejected.value
   const confirmMsg = rejected
-    ? '这是被驳回的申报书，删除后申报状态仍为「已驳回」，修改好后重新上传提交即可。确认删除？'
-    : '删除后申报状态将退回「草稿」，确认删除？'
+    ? '移除后申报状态仍为「已驳回」，佐证材料会保留。之后选择新的申报书再重新提交即可。确认移除？'
+    : '移除后申报状态将退回「草稿」，佐证材料会保留。确认移除？'
   try {
-    await ElMessageBox.confirm(confirmMsg, '删除申报书', {
-      confirmButtonText: '删除',
+    await ElMessageBox.confirm(confirmMsg, '移除申报书', {
+      confirmButtonText: '移除',
       cancelButtonText: '取消',
       type: 'warning',
     })
@@ -138,7 +146,7 @@ async function handleShenbaoDelete() {
   }
   try {
     view.value = await deleteShenbaoDocument(view.value.team.id)
-    ElMessage.success(rejected ? '申报书已删除，可直接上传修改后的新申报书' : '申报书已删除，申报状态已退回「草稿」')
+    ElMessage.success(rejected ? '申报书已移除，佐证材料已保留' : '申报书已移除，申报状态已退回「草稿」')
   } catch {
     // 错误提示已在拦截器里弹出
   }
@@ -276,7 +284,9 @@ onMounted(fetchView)
           <div class="reject-reason">
             指导老师的驳回理由：{{ view.team.reject_reason || '（未填写理由）' }}
           </div>
-          <div class="reject-tip">请修改后重新上传提交（可一并附上佐证材料）。</div>
+          <div class="reject-tip">
+            只改申报书：在下方选新文件即可；只改佐证材料：直接增删。改完点「重新提交」。
+          </div>
         </el-alert>
       </el-card>
 
@@ -302,13 +312,30 @@ onMounted(fetchView)
               下载到本地
             </el-button>
             <el-button v-if="isLeader && phaseEditable" type="danger" plain @click="handleShenbaoDelete">
-              删除申报书
+              移除申报书
             </el-button>
           </div>
         </div>
 
-        <template v-else>
-          <!-- 待提交（草稿/被驳回）：只选申报书，佐证材料在下方卡片里选，底部一个按钮一起提交 -->
+        <!-- 已有申报书且可修改（草稿/被驳回）：可以直接选新文件替换，不用先删再传 -->
+        <el-upload
+          v-if="canReplaceShenbao"
+          drag
+          class="upload-area upload-area--replace"
+          :auto-upload="false"
+          :show-file-list="false"
+          :on-change="onShenbaoChange"
+          accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
+        >
+          <el-icon class="upload-icon"><UploadFilled /></el-icon>
+          <div class="upload-text">
+            {{ pickedShenbao ? `将替换为：${pickedShenbao.name}` : '需要修改申报书？拖拽或点击选择新文件（不选则沿用当前申报书）' }}
+          </div>
+          <div class="upload-hint">仅支持 pdf / doc / docx / jpg / png，不超过 20MB</div>
+        </el-upload>
+
+        <template v-if="!shenbao">
+          <!-- 还没有申报书：首次提交（草稿）才需要选 -->
           <el-upload
             v-if="canSubmit"
             drag
@@ -348,7 +375,9 @@ onMounted(fetchView)
         <div class="card-header">
           <div class="header-text">
             <h3 class="section-title">佐证材料</h3>
-            <p class="section-sub">选填，不影响申报状态；已提交后仍可在申报期内补充或删除</p>
+            <p class="section-sub">
+              选填。{{ isRejected ? '可以直接增删，改完点下方「重新提交」；原来被驳回的那一版老师仍能看到' : '不影响申报状态，已提交后仍可在申报期内补充或删除' }}
+            </p>
           </div>
         </div>
 
@@ -365,7 +394,7 @@ onMounted(fetchView)
         >
           <el-icon class="upload-icon"><UploadFilled /></el-icon>
           <div class="upload-text">
-            {{ canSubmit ? '佐证材料（选填）：选择文件，随申报一起提交' : '补充佐证材料：选择文件加入待上传列表' }}
+            {{ canSubmit ? '添加佐证材料：选择文件，随申报一起提交' : '补充佐证材料：选择文件加入待上传列表' }}
           </div>
           <div class="upload-hint">仅支持 pdf / doc / docx / jpg / png，单个不超过 20MB</div>
         </el-upload>
@@ -425,19 +454,23 @@ onMounted(fetchView)
         <div v-if="!isLeader && zuozheng.length" class="member-hint">佐证材料由队长上传管理，队员可下载查看</div>
       </el-card>
 
-      <!-- 统一提交栏：申报书（必选）+ 上方佐证卡片里待上传的材料，一个按钮一起提交 -->
+      <!-- 统一提交栏：申报书（可沿用）+ 佐证材料（现有的保留 + 新增的），一个按钮提交 -->
       <div v-if="canSubmit" class="submit-bar">
         <div class="submit-summary">
-          <div class="submit-title">提交申报</div>
+          <div class="submit-title">{{ isRejected ? '重新提交申报' : '提交申报' }}</div>
           <div class="submit-desc">
-            申报书：{{ pickedShenbao ? pickedShenbao.name : '尚未选择（必传）' }}
-            <template v-if="pendingEvidence.length">
-              · 佐证材料：{{ pendingEvidence.length }} 份
-            </template>
+            申报书：{{
+              pickedShenbao
+                ? `${pickedShenbao.name}（替换当前）`
+                : shenbao
+                  ? `${shenbao.file_name}（沿用）`
+                  : '尚未选择（必传）'
+            }}
+            · 佐证材料：现有 {{ zuozheng.length }} 份<template v-if="pendingEvidence.length"> + 新增 {{ pendingEvidence.length }} 份</template>
           </div>
         </div>
         <el-button type="primary" size="large" :loading="uploading" @click="handleSubmitApplication">
-          提交申报
+          {{ isRejected ? '重新提交' : '提交申报' }}
         </el-button>
       </div>
     </template>
@@ -510,6 +543,10 @@ onMounted(fetchView)
   border: 1px solid #dbe0fe;
   border-radius: 16px;
   box-shadow: 0 8px 28px rgba(23, 37, 90, 0.08);
+}
+
+.upload-area--replace {
+  margin-top: 12px;
 }
 
 .submit-title {

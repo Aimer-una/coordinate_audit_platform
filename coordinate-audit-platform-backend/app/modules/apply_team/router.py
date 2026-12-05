@@ -1,4 +1,4 @@
-from fastapi import APIRouter, UploadFile
+from fastapi import APIRouter, File, UploadFile
 
 from app.core.deps import DB, CurrentUser
 from app.modules.apply_team import service
@@ -74,10 +74,12 @@ async def submit_application(
     team_id: int,
     db: DB,
     user: CurrentUser,
-    shenbao: UploadFile,
-    files: list[UploadFile] | None = None,
+    # UploadFile 默认是必填，必须用 File(default=None) 才能声明成可选（不带该字段时不传申报书）
+    shenbao: UploadFile | None = File(default=None),
+    files: list[UploadFile] | None = File(default=None),
 ):
-    """队长一次性提交申报：申报书（必传）+ 佐证材料（可选多文件），状态 → submitted"""
+    """队长提交申报（按需）：申报书可选（不传则沿用当前的），佐证材料可选；
+    当前版本里的佐证材料自动带到新版本。状态 → submitted"""
     return await service.submit_application(db, user, team_id, shenbao, files)
 
 
