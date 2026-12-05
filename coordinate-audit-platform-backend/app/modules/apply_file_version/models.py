@@ -17,6 +17,11 @@ class ApplyFileVersion(Base, CreateAtMixin):
     is_latest: Mapped[int | None] = mapped_column(
         SmallInteger, server_default=text("1"), comment="是否最新版本 1是 0否"
     )
+    status: Mapped[str | None] = mapped_column(
+        String(20),
+        server_default=text("'archived'"),
+        comment="版本状态：active 当前编辑中 / archived 已封存（文件保留可追溯）",
+    )
     is_deleted: Mapped[int | None] = mapped_column(
         SmallInteger, server_default=text("0"), comment="逻辑删除"
     )

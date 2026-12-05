@@ -11,6 +11,7 @@ from app.core import storage
 from app.core.config import settings
 from app.core.exceptions import BadRequestError, ForbiddenError, NotFoundError
 from app.modules.apply_file_version import repository as version_repository
+from app.modules.apply_file_version.models import ApplyFileVersion
 from app.modules.apply_file_version.schemas import (
     AttachmentItem,
     VersionCreateRequest,
@@ -96,6 +97,9 @@ async def upload_attachment(
     if version is None or version.is_deleted == 1:
         raise NotFoundError("材料版本不存在")
     await _ensure_team_role(db, version.team_id, user, uploadable=True)
+    # 已封存的版本是历史记录，不能再往里加文件
+    if version.status != attachment_repository.STATUS_ACTIVE:
+        raise BadRequestError("该版本已封存，不能再上传材料")
 
     ext = PurePosixPath(file.filename or "").suffix.lower()
     if ext not in ALLOWED_EXTS:
@@ -129,7 +133,7 @@ async def upload_attachment(
 
 
 async def list_attachments(db: AsyncSession, user, version_id: int) -> list[AttachmentItem]:
-    """版本下的有效附件列表"""
+    """版本下的附件列表（含被封存版本里的历史文件）"""
     version = await version_repository.get_by_id(db, version_id)
     if version is None or version.is_deleted == 1:
         raise NotFoundError("材料版本不存在")
@@ -141,7 +145,7 @@ async def list_attachments(db: AsyncSession, user, version_id: int) -> list[Atta
 async def download_attachment(db: AsyncSession, user, attachment_id: int) -> Response:
     """下载申报材料：从 MinIO 取出内容，以原始文件名返回"""
     attachment = await attachment_repository.get_by_id(db, attachment_id)
-    if attachment is None or attachment.is_deleted == 1:
+    if attachment is None:
         raise NotFoundError("附件不存在")
     version = await version_repository.get_by_id(db, attachment.version_id)
     if version is None:
@@ -161,9 +165,12 @@ async def download_attachment(db: AsyncSession, user, attachment_id: int) -> Res
 
 
 async def delete_attachment(db: AsyncSession, user, attachment_id: int) -> None:
-    """删除申报材料（软删除；只有队长或管理员可以删，MinIO 对象保留可恢复）"""
+    """删除申报材料 = 从当前版本移除（只有队长或管理员可以操作）。
+
+    不做软删除：被移除的附件挪进一个归档版本（archived），记录和文件都保留，老师可追溯。
+    """
     attachment = await attachment_repository.get_by_id(db, attachment_id)
-    if attachment is None or attachment.is_deleted == 1:
+    if attachment is None:
         raise NotFoundError("附件不存在")
     version = await version_repository.get_by_id(db, attachment.version_id)
     if version is None:
@@ -173,5 +180,28 @@ async def delete_attachment(db: AsyncSession, user, attachment_id: int) -> None:
         role = await team_member_repository.get_role(db, version.team_id, user.id)
         if role != "leader":
             raise ForbiddenError("只有队长可以删除申报材料")
-    await attachment_repository.soft_delete(db, attachment)
-    logger.info("附件 %d（%s）已被 %s 软删除", attachment.id, attachment.file_name, user.username)
+    # 只能移除当前版本（active）里的材料；已封存的是历史记录，不再改动
+    if version.status != attachment_repository.STATUS_ACTIVE:
+        raise BadRequestError("该材料属于已封存的历史版本，不能移除")
+
+    count = await version_repository.count_by_team(db, version.team_id)
+    removed_version = ApplyFileVersion(
+        team_id=version.team_id,
+        version_no=f"v{count + 1}",
+        upload_user_id=user.id,
+        remark=f"移除材料（原属 {version.version_no}）",
+        is_latest=0,
+        status=attachment_repository.STATUS_ARCHIVED,
+    )
+    db.add(removed_version)
+    await db.flush()
+    attachment.version_id = removed_version.id
+    await db.commit()
+    logger.info(
+        "附件 %d（%s）已被 %s 从版本 %s 移除到归档版本 %s",
+        attachment.id,
+        attachment.file_name,
+        user.username,
+        version.version_no,
+        removed_version.version_no,
+    )

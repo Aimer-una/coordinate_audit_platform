@@ -319,10 +319,12 @@ async def submit_application(
     for f in evidence_files or []:
         evidence_specs.append((*await _validate_upload_file(f), f))
 
-    # 每次提交申报 = 一个新版本：旧版本置非最新，申报书 + 佐证都挂到新版本下
+    # 每次提交申报 = 一个新的 active 版本；旧的 active 版本封存（文件保留，老师可追溯）
     count = await version_repository.count_by_team(db, team.id)
     await db.execute(
-        update(ApplyFileVersion).where(ApplyFileVersion.team_id == team.id).values(is_latest=0)
+        update(ApplyFileVersion)
+        .where(ApplyFileVersion.team_id == team.id, ApplyFileVersion.is_latest == 1)
+        .values(is_latest=0, status=attachment_repository.STATUS_ARCHIVED)
     )
     version = ApplyFileVersion(
         team_id=team.id,
@@ -330,6 +332,7 @@ async def submit_application(
         upload_user_id=user.id,
         remark="提交申报书",
         is_latest=1,
+        status=attachment_repository.STATUS_ACTIVE,
     )
     db.add(version)
     await db.flush()
@@ -373,10 +376,12 @@ async def submit_application(
 
 
 async def delete_shenbao(db: AsyncSession, user: SysUser, team_id: int) -> ApplicationView:
-    """队长删除申报书：软删除附件（RustFS 对象保留可恢复）。
+    """队长“删除”申报书：把当前版本整体封存（archived），文件记录全部保留。
 
-    状态变化：submitted → draft；teacher_reject 保持不变——驳回是老师的审核结论，
-    学生删除材料不应抹掉它（驳回理由也要留着给学生看），重新上传新申报书才回到 submitted。
+    这不是真删——学生只是把它从当前提交里拿掉。被封存的版本和里面的申报书/佐证材料
+    老师端永远可以查到，这正是多版本表的意义。
+
+    队伍状态：submitted → draft；teacher_reject 保持不变（驳回是老师的审核结论，不能被学生抹掉）。
     """
     team = await repository.get_by_id(db, team_id)
     if team is None or team.is_deleted == 1:
@@ -393,16 +398,27 @@ async def delete_shenbao(db: AsyncSession, user: SysUser, team_id: int) -> Appli
     shenbao = await attachment_repository.get_current_shenbao(db, team.id)
     if shenbao is None:
         raise BadRequestError("当前没有可删除的申报书")
-    await attachment_repository.soft_delete(db, shenbao)
+    version = await version_repository.get_by_id(db, shenbao.version_id)
+    if version is not None:
+        version.status = attachment_repository.STATUS_ARCHIVED
+        version.is_latest = 0
     was_rejected = team.apply_status == "teacher_reject"
     if not was_rejected:
         team.apply_status = "draft"
         team.reject_reason = None
     await db.commit()
     if was_rejected:
-        logger.info("队伍 %d 删除被驳回的申报书，状态保持 teacher_reject（驳回理由保留）", team.id)
+        logger.info(
+            "队伍 %d 封存被驳回的申报版本 %s（文件保留），状态保持 teacher_reject",
+            team.id,
+            version.version_no if version else "?",
+        )
     else:
-        logger.info("队伍 %d 的申报书已删除，状态 → draft", team.id)
+        logger.info(
+            "队伍 %d 封存申报版本 %s（文件保留），状态 → draft",
+            team.id,
+            version.version_no if version else "?",
+        )
     return await get_application(db, user, team.comp_id)
 
 
@@ -447,6 +463,7 @@ async def upload_zuozheng(
             upload_user_id=user.id,
             remark="首次上传材料",
             is_latest=1,
+            status=attachment_repository.STATUS_ACTIVE,
         )
         db.add(version)
         await db.flush()
@@ -474,20 +491,44 @@ async def upload_zuozheng(
 
 
 async def delete_zuozheng(db: AsyncSession, user: SysUser, team_id: int, attachment_id: int) -> ApplicationView:
-    """队长删除一份佐证材料（软删除，RustFS 对象保留可恢复）"""
+    """队长“删除”一份佐证材料：把它挪进一个归档版本（archived），记录原样保留。
+
+    不是真删——只是从当前提交里移除，老师端版本历史里仍能看到并下载。
+    """
     team = await _ensure_leader_in_apply_phase(db, user, team_id)
     att = await attachment_repository.get_by_id(db, attachment_id)
-    if (
-        att is None
-        or att.is_deleted == 1
-        or att.tag != "佐证材料"
-    ):
+    if att is None or att.tag != "佐证材料":
         raise NotFoundError("佐证材料不存在")
     version = await version_repository.get_by_id(db, att.version_id)
-    if version is None or version.team_id != team.id:
+    # 只能移除当前版本（active）里的材料；已经封存的属于历史，学生不能再动
+    if (
+        version is None
+        or version.team_id != team.id
+        or version.status != attachment_repository.STATUS_ACTIVE
+    ):
         raise NotFoundError("佐证材料不存在")
-    await attachment_repository.soft_delete(db, att)
-    logger.info("队伍 %d 删除佐证材料 %d（%s）", team.id, att.id, att.file_name)
+    # 新建一个归档版本专门放这份被移除的材料：remark 说明来由，version_no 延续编号
+    count = await version_repository.count_by_team(db, team.id)
+    removed_version = ApplyFileVersion(
+        team_id=team.id,
+        version_no=f"v{count + 1}",
+        upload_user_id=user.id,
+        remark=f"移除佐证材料（原属 {version.version_no}）",
+        is_latest=0,
+        status=attachment_repository.STATUS_ARCHIVED,
+    )
+    db.add(removed_version)
+    await db.flush()
+    att.version_id = removed_version.id
+    await db.commit()
+    logger.info(
+        "队伍 %d 移除佐证材料 %d（%s）：从版本 %s 挪到归档版本 %s",
+        team.id,
+        att.id,
+        att.file_name,
+        version.version_no,
+        removed_version.version_no,
+    )
     return await get_application(db, user, team.comp_id)
 
 
@@ -501,7 +542,7 @@ async def download_attachment_by_id(db: AsyncSession, user: SysUser, team_id: in
         if role is None:
             raise ForbiddenError("你不在这个队伍中")
     att = await attachment_repository.get_by_id(db, attachment_id)
-    if att is None or att.is_deleted == 1:
+    if att is None:
         raise NotFoundError("附件不存在")
     version = await version_repository.get_by_id(db, att.version_id)
     if version is None or version.team_id != team.id:
@@ -559,14 +600,14 @@ async def _teacher_team_item(db: AsyncSession, team: ApplyTeam) -> TeacherTeamIt
                 remark=v.remark,
                 create_time=v.create_time,
                 is_latest=v.is_latest,
+                status=v.status or attachment_repository.STATUS_ARCHIVED,
                 files=[
                     TeacherVersionFileItem(
                         attachment_id=a.id,
                         file_name=a.file_name,
                         file_size=a.file_size,
-                        file_type=a.file_type,
+                        file_type=a.file_type or "",
                         tag=a.tag,
-                        is_deleted=a.is_deleted,
                     )
                     for a in atts
                 ],

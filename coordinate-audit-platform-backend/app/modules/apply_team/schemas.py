@@ -105,24 +105,25 @@ class TeacherTeamShenbaoItem(BaseModel):
 
 
 class TeacherVersionFileItem(BaseModel):
-    """版本历史中的附件条目（含已软删除的，前端灰显）"""
+    """版本历史中的附件条目（文件记录永不删除，老师都能下载）"""
 
     attachment_id: int
     file_name: str
     file_size: int
     file_type: str
     tag: str | None
-    is_deleted: int
 
 
 class TeacherVersionHistoryItem(BaseModel):
-    """老师视角-队伍的历史版本（每次上传申报书都是一个新版本）"""
+    """老师视角-队伍的历史版本（每次提交申报 / 移除佐证材料都会产生一个版本）"""
 
     version_id: int
     version_no: str
     remark: str | None
     create_time: datetime
     is_latest: int
+    # active = 当前提交中的版本；archived = 已封存（被替换或材料被移除），文件保留可追溯
+    status: str
     files: list[TeacherVersionFileItem]
 
 

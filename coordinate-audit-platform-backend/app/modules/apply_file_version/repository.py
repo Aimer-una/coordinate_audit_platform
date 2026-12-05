@@ -21,7 +21,9 @@ async def create_version(
 ) -> ApplyFileVersion:
     """创建新版本并把该队伍的旧版本全部置为非最新（一个事务提交）"""
     await db.execute(
-        update(ApplyFileVersion).where(ApplyFileVersion.team_id == team_id).values(is_latest=0)
+        update(ApplyFileVersion)
+        .where(ApplyFileVersion.team_id == team_id)
+        .values(is_latest=0, status="archived")
     )
     version = ApplyFileVersion(
         team_id=team_id,
@@ -29,6 +31,8 @@ async def create_version(
         upload_user_id=upload_user_id,
         remark=remark,
         is_latest=1,
+        # 新建的版本是“当前版本”，旧版本在上面已全部封存
+        status="active",
     )
     db.add(version)
     await db.commit()

@@ -12,6 +12,7 @@ import {
   Download,
   FolderOpened,
   InfoFilled,
+  Remove,
   User,
 } from '@element-plus/icons-vue'
 import { approveApplication, getMemberDetail, getReviewDetail, rejectApplication } from '@/api/team'
@@ -92,6 +93,16 @@ const shenbaoSize = computed(() => {
     ? `${(s.file_size / 1024 / 1024).toFixed(1)} MB`
     : `${Math.ceil(s.file_size / 1024)} KB`
 })
+
+// 版本历史分两组：带申报书的是“历次提交”，其余是学生移除佐证材料时产生的留档版本
+const submissionVersions = computed(() =>
+  (team.value?.versions || []).filter((v) => v.files.some((f) => f.tag === '申报书')),
+)
+const removedFiles = computed(() =>
+  (team.value?.versions || [])
+    .filter((v) => !v.files.some((f) => f.tag === '申报书'))
+    .flatMap((v) => v.files.map((f) => ({ ...f, remark: v.remark }))),
+)
 
 const rejectReasonCount = computed(() => rejectReason.value.trim().length)
 
@@ -335,40 +346,50 @@ onMounted(fetchDetail)
             <el-tag size="small" effect="plain" round class="count-tag">{{ team.versions.length }} 个版本</el-tag>
           </div>
         </template>
-        <div v-for="v in team.versions" :key="v.version_id" class="version-block">
+        <!-- 历次提交的版本：每个都带申报书，文件永不删除，被驳回的那一版也原样保留 -->
+        <div v-for="v in submissionVersions" :key="v.version_id" class="version-block">
           <div class="version-head">
-            <span class="version-chip">{{ v.version_no }}</span>
-            <el-tag v-if="v.is_latest" type="primary" size="small" effect="light" round>当前版本</el-tag>
+            <span class="version-chip" :class="{ 'version-chip--current': v.status === 'active' }">
+              {{ v.version_no }}
+            </span>
+            <el-tag v-if="v.status === 'active'" type="primary" size="small" effect="light" round>当前版本</el-tag>
+            <el-tag v-else type="info" size="small" effect="plain" round>已封存</el-tag>
             <span class="version-remark">{{ v.remark || '—' }}</span>
             <span class="version-time">{{ formatTime(v.create_time) }}</span>
           </div>
           <div v-if="v.files.length" class="version-files">
-            <div
-              v-for="f in v.files"
-              :key="f.attachment_id"
-              class="version-file"
-              :class="{ 'version-file--deleted': f.is_deleted }"
-            >
+            <div v-for="f in v.files" :key="f.attachment_id" class="version-file">
               <el-tag :type="f.tag === '申报书' ? 'primary' : 'info'" size="small" effect="plain">
                 {{ f.tag || '附件' }}
               </el-tag>
               <span class="vf-name" :title="f.file_name">{{ f.file_name }}</span>
               <span class="vf-size">{{ formatSize(f.file_size) }}</span>
-              <span v-if="f.is_deleted" class="vf-deleted">已删除</span>
-              <el-button
-                v-else
-                link
-                type="primary"
-                size="small"
-                :icon="Download"
-                @click="handleDownloadAttachment(f)"
-              >
+              <el-button link type="primary" size="small" :icon="Download" @click="handleDownloadAttachment(f)">
                 下载
               </el-button>
             </div>
           </div>
           <div v-else class="version-empty">该版本下暂无附件</div>
         </div>
+
+        <!-- 学生从提交中移除的佐证材料：记录保留，单独归为一组 -->
+        <template v-if="removedFiles.length">
+          <div class="removed-title">
+            <el-icon :size="14"><Remove /></el-icon>
+            学生已移除的佐证材料（{{ removedFiles.length }} 份，仅作留档）
+          </div>
+          <div class="version-files version-files--removed">
+            <div v-for="f in removedFiles" :key="f.attachment_id" class="version-file">
+              <el-tag type="info" size="small" effect="plain">佐证材料</el-tag>
+              <span class="vf-name" :title="f.file_name">{{ f.file_name }}</span>
+              <span class="vf-size">{{ formatSize(f.file_size) }}</span>
+              <span class="version-time">{{ f.remark }}</span>
+              <el-button link type="primary" size="small" :icon="Download" @click="handleDownloadAttachment(f)">
+                下载
+              </el-button>
+            </div>
+          </div>
+        </template>
       </el-card>
     </template>
 
@@ -901,11 +922,15 @@ onMounted(fetchDetail)
 .version-chip {
   padding: 2px 12px;
   border-radius: 999px;
-  background: #1d4ed8;
+  background: #94a3b8;
   color: #fff;
   font-size: 12px;
   font-weight: 700;
   flex-shrink: 0;
+}
+
+.version-chip--current {
+  background: #1d4ed8;
 }
 
 .version-remark {
@@ -939,10 +964,6 @@ onMounted(fetchDetail)
   border-radius: 8px;
 }
 
-.version-file--deleted {
-  opacity: 0.55;
-}
-
 .vf-name {
   flex: 1;
   min-width: 0;
@@ -959,16 +980,27 @@ onMounted(fetchDetail)
   flex-shrink: 0;
 }
 
-.vf-deleted {
-  font-size: 12px;
-  color: #b91c1c;
-  flex-shrink: 0;
-}
-
 .version-empty {
   margin-top: 10px;
   font-size: 12px;
   color: #9ca3af;
+}
+
+.removed-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 18px 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #9ca3af;
+}
+
+.version-files--removed {
+  margin-top: 0;
+  padding: 10px 12px;
+  background: #f8fafc;
+  border-radius: 12px;
 }
 
 /* 审核弹窗 */
