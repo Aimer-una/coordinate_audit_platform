@@ -1,7 +1,12 @@
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
+from io import BytesIO
+from urllib.parse import quote
 
 from sqlalchemy import select
+from fastapi import Response
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import BadRequestError, ForbiddenError, NotFoundError
@@ -336,4 +341,107 @@ async def get_ranking(db: AsyncSession, user: SysUser, comp_id: int) -> Competit
             for sort, c in enumerate(criteria)
         ],
         teams=items,
+    )
+
+
+# ---------- 导出 Excel ----------
+
+EXCEL_HEADER_FILL = PatternFill("solid", fgColor="1D4ED8")
+EXCEL_THIN = Side(style="thin", color="D9DEE8")
+
+
+def _members_text(team: RankingTeamItem, *roles: str) -> str:
+    """队伍里指定身份的成员姓名，用顿号连起来"""
+    return "、".join(m["real_name"] for m in team.members if m["member_role"] in roles)
+
+
+def _ranking_workbook(data: CompetitionRankingResponse, is_admin: bool) -> Workbook:
+    """把排行榜做成一个 xlsx 工作簿。
+
+    管理员导出的版本多出每位评委的总分列（和页面上一致）；
+    学生、老师导出的版本只有最终分数。
+    """
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "比赛排名"
+
+    headers = ["名次", "队伍名称", "队长", "队员", "指导老师", "最终分数", "已评"]
+    if is_admin:
+        headers += [
+            f"{judge.judge_name}\n总分" for judge in (data.teams[0].judge_scores if data.teams else [])
+        ]
+
+    header_row = 4
+    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(headers))
+    title = ws.cell(row=1, column=1, value=f"{data.comp_name} 比赛排名")
+    title.font = Font(bold=True, size=16, color="1D4ED8")
+    title.alignment = Alignment(horizontal="center", vertical="center")
+    ws.row_dimensions[1].height = 30
+
+    criteria_text = "、".join(f"{c.criterion_name}（{c.score_max:g} 分）" for c in data.criteria) or "未设置"
+    ws.merge_cells(start_row=2, start_column=1, end_row=2, end_column=len(headers))
+    ws.cell(row=2, column=1, value=f"评分指标：{criteria_text}　｜　最终分数 = 各评委总分的平均值，同分并列")
+
+    for column, name in enumerate(headers, start=1):
+        cell = ws.cell(row=header_row, column=column, value=name)
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = EXCEL_HEADER_FILL
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    ws.row_dimensions[header_row].height = 34
+
+    for row, team in enumerate(data.teams, start=header_row + 1):
+        values = [
+            team.rank if team.rank is not None else "未评",
+            team.team_name,
+            _members_text(team, "leader"),
+            _members_text(team, "member"),
+            _members_text(team, "teacher"),
+            team.final_score if team.final_score is not None else "",
+            f"{team.scored_count}/{team.judge_count}",
+        ]
+        if is_admin:
+            values += [score.total if score.scored else "未评" for score in team.judge_scores]
+        for column, value in enumerate(values, start=1):
+            ws.cell(row=row, column=column, value=value)
+
+    last_row = header_row + len(data.teams)
+    # 整张表加细边框；表头之外的行隔行换浅色底
+    for row in ws.iter_rows(min_row=header_row, max_row=max(last_row, header_row), max_col=len(headers)):
+        for cell in row:
+            cell.border = Border(left=EXCEL_THIN, right=EXCEL_THIN, top=EXCEL_THIN, bottom=EXCEL_THIN)
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+            if cell.row > header_row and cell.row % 2 == 0:
+                cell.fill = PatternFill("solid", fgColor="F3F6FF")
+
+    # 前三名名次加粗，最终分数保留两位小数
+    for row in range(header_row + 1, last_row + 1):
+        ws.cell(row=row, column=1).font = Font(bold=True, color="1D4ED8")
+        score_cell = ws.cell(row=row, column=6)
+        score_cell.number_format = "0.00"
+        score_cell.font = Font(bold=True, size=12, color="1D4ED8")
+    if is_admin:
+        for row in range(header_row + 1, last_row + 1):
+            for column in range(8, len(headers) + 1):
+                cell = ws.cell(row=row, column=column)
+                if cell.value != "未评":
+                    cell.number_format = "0.00"
+
+    widths = [10, 28, 14, 30, 16, 12, 10] + [16] * (len(headers) - 7)
+    for column, width in enumerate(widths, start=1):
+        ws.column_dimensions[ws.cell(row=header_row, column=column).column_letter].width = width
+    ws.freeze_panes = ws.cell(row=header_row + 1, column=1)
+    return wb
+
+
+async def export_ranking(db: AsyncSession, user: SysUser, comp_id: int) -> Response:
+    """把某场比赛的排行榜导出成 xlsx。谁能看排名，谁就能导出（权限和 get_ranking 完全一样）"""
+    data = await get_ranking(db, user, comp_id)
+    wb = _ranking_workbook(data, user.role == "admin")
+    buffer = BytesIO()
+    wb.save(buffer)
+    filename = f"{data.comp_name}-比赛排名.xlsx"
+    return Response(
+        content=buffer.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
     )

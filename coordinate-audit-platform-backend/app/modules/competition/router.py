@@ -74,6 +74,12 @@ async def get_ranking(comp_id: int, db: DB, user: CurrentUser):
     return await score_service.get_ranking(db, user, comp_id)
 
 
+@router.get("/{comp_id}/ranking/export")
+async def export_ranking(comp_id: int, db: DB, user: CurrentUser):
+    """把某场比赛的排行榜导出成 Excel（xlsx）。权限和查看排名一样"""
+    return await score_service.export_ranking(db, user, comp_id)
+
+
 @router.get("/judging", response_model=list[JudgingCompetitionItem])
 async def list_judging(db: DB, user: CurrentUser):
     """我当评委的比赛（老师端「我的评审」）。固定路径，必须排在 /{comp_id}/... 之前"""

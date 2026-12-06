@@ -1,4 +1,5 @@
 import request from './request'
+import { downloadWithAuth } from './application'
 
 /** 管理员创建比赛项目 */
 export const createCompetition = (data) => request.post('/competitions', data)
@@ -40,3 +41,7 @@ export const listFinishedCompetitions = () => listCompetitions(true)
 
 /** 某场比赛的排行榜：管理员随时可看，其他角色要等评审结束 */
 export const getCompetitionRanking = (compId) => request.get(`/competitions/${compId}/ranking`)
+
+/** 把某场比赛的排行榜导出成 Excel；权限和查看排名一样 */
+export const downloadRankingExcel = (compId, compName) =>
+  downloadWithAuth(`/api/competitions/${compId}/ranking/export`, `${compName}-比赛排名.xlsx`)

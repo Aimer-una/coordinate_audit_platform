@@ -22,7 +22,7 @@ export const submitApplication = (teamId, shenbaoFile, evidenceFiles, keepIds) =
 }
 
 /** 通用：带鉴权头下载文件（blob），文件名从 Content-Disposition 解析 */
-async function downloadWithAuth(url, fallbackName) {
+export async function downloadWithAuth(url, fallbackName) {
   const resp = await fetch(url, { headers: { Authorization: `Bearer ${getToken()}` } })
   if (!resp.ok) {
     let detail = '下载失败，请稍后重试'
