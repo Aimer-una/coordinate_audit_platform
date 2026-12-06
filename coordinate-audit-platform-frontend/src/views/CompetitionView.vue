@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
   createCompetition,
@@ -13,10 +14,16 @@ import {
 import { searchUsers } from '@/api/user'
 import { Bottom, Close, Finished, Lock, Medal, Plus, Top, UserFilled } from '@element-plus/icons-vue'
 
+const router = useRouter()
 const formRef = ref()
 const submitting = ref(false)
 const listLoading = ref(false)
 const items = ref([])
+
+// 进入某场比赛的排名页
+function goRanking(row) {
+  router.push({ name: 'adminRanking', params: { compId: row.id } })
+}
 
 const COMP_TYPES = ['学科竞赛', '大创项目', '课程竞赛']
 // 列表里展示的当前阶段（后端按时间现算返回）
@@ -517,6 +524,12 @@ onMounted(fetchList)
         <el-table-column label="评审设置" width="110" align="center">
           <template #default="{ row }">
             <el-button link type="primary" @click="openJudges(row)">评委 / 指标</el-button>
+          </template>
+        </el-table-column>
+        <!-- 管理员随时能看排名：评审中看到的是实时汇总，结束后是最终结果 -->
+        <el-table-column label="排名" width="80" align="center">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="goRanking(row)">排名</el-button>
           </template>
         </el-table-column>
         <el-table-column label="操作" width="90" align="center">

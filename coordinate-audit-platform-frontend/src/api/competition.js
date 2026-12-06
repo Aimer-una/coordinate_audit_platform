@@ -30,5 +30,13 @@ export const getCompetitionReview = (compId) => request.get(`/competitions/${com
 export const submitTeamScores = (compId, teamId, scores) =>
   request.put(`/competitions/${compId}/teams/${teamId}/scores`, { scores })
 
-/** 比赛列表：管理员返回全部，学生只返回申报期内的开放比赛 */
-export const listCompetitions = () => request.get('/competitions')
+/** 比赛列表：管理员返回全部，学生只返回申报期内的开放比赛；
+ *  finishedOnly=true 时只返回评审已结束的比赛（「比赛排名」入口页用） */
+export const listCompetitions = (finishedOnly = false) =>
+  request.get('/competitions', { params: { finished_only: finishedOnly } })
+
+/** 评审已结束的比赛（「比赛排名」入口页） */
+export const listFinishedCompetitions = () => listCompetitions(true)
+
+/** 某场比赛的排行榜：管理员随时可看，其他角色要等评审结束 */
+export const getCompetitionRanking = (compId) => request.get(`/competitions/${compId}/ranking`)

@@ -118,9 +118,14 @@ async def update_competition(
     return CompetitionItem.model_validate(competition)
 
 
-async def list_for_user(db: AsyncSession, role: str) -> CompetitionListResponse:
-    """比赛列表：管理员看全部，学生等角色看除“已结束/草稿/手动关闭”外的比赛"""
-    if role == "admin":
+async def list_for_user(db: AsyncSession, role: str, finished_only: bool = False) -> CompetitionListResponse:
+    """比赛列表：管理员看全部，学生等角色看除“已结束/草稿/手动关闭”外的比赛。
+
+    finished_only=True 时只返回评审已结束的比赛（「比赛排名」入口页用）。
+    """
+    if finished_only:
+        competitions = await repository.list_finished(db, datetime.now())
+    elif role == "admin":
         competitions = await repository.list_all(db)
     else:
         competitions = await repository.list_for_students(db, datetime.now())

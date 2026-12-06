@@ -1,5 +1,5 @@
 from datetime import datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,6 +14,9 @@ from app.modules.review_criterion import repository as criterion_repository
 from app.modules.review_score import repository
 from app.modules.review_score.models import ReviewScore
 from app.modules.review_score.schemas import (
+    CompetitionRankingResponse,
+    JudgeTotalItem,
+    RankingTeamItem,
     CompetitionReviewResponse,
     CriterionScoreItem,
     ReviewFileItem,
@@ -211,3 +214,126 @@ async def set_scores(
         for row in await repository.list_judge_scores(db, comp_id, user.id)
     }
     return await _team_item(db, team, criteria, fresh)
+
+
+# 评审结束的两个阶段：过了评审截止时间是「已结束」，管理员手动关闭是「已关闭」
+FINISHED_PHASES = ("已结束", "已关闭")
+
+
+def _rank_teams(items: list[RankingTeamItem]) -> None:
+    """给每支队伍填名次（直接改 items 里的对象）。
+
+    按最终分数从高到低排；分数相同名次相同，下一个名次顺延（1、2、2、4）。
+    没有最终分数的排在最后，不给名次。
+    """
+    scored = sorted(
+        (item for item in items if item.final_score is not None),
+        key=lambda item: item.final_score,
+        reverse=True,
+    )
+    for index, item in enumerate(scored):
+        # 和上一名同分就沿用上一名的名次，否则名次 = 当前位置 + 1
+        item.rank = scored[index - 1].rank if index and item.final_score == scored[index - 1].final_score else index + 1
+    items.sort(key=lambda item: (item.rank is None, item.rank or 0))
+
+
+async def get_ranking(db: AsyncSession, user: SysUser, comp_id: int) -> CompetitionRankingResponse:
+    """某场比赛的排行榜。
+
+    最终分数 = 各评委总分的平均值（评委每项指标都打了才算一个有效总分，
+    漏评的评委不参与这支队伍的平均）。
+    管理员随时能看（评审中看到的是实时汇总）；其他角色要等评审结束，
+    因为评审期间公开排名就等于公开了别的评委打的分数。
+    """
+    competition = await competition_repository.get_by_id(db, comp_id)
+    if competition is None or competition.is_deleted == 1:
+        raise NotFoundError("比赛项目不存在")
+    finished = competition.phase in FINISHED_PHASES
+    if user.role != "admin" and not finished:
+        raise ForbiddenError("评审尚未结束，排名暂未公开")
+
+    criteria = await criterion_repository.list_by_comp(db, comp_id)
+    judges = await judge_repository.list_by_comp(db, comp_id)
+    rows = await repository.list_comp_scores(db, comp_id)
+
+    # 先把每条打分记录加成「某评委给某支队伍的总分」：
+    # totals[(队伍, 评委)] 是分数和，counts 是打了几个指标
+    totals: dict[tuple[int, int], Decimal] = {}
+    counts: dict[tuple[int, int], int] = {}
+    for row in rows:
+        key = (row.team_id, row.judge_user_id)
+        totals[key] = totals.get(key, Decimal("0")) + Decimal(str(row.score))
+        counts[key] = counts.get(key, 0) + 1
+
+    # 评委名单：以管理员指定的为准；如果有分数但人已不在名单里（历史数据），也补进来
+    judge_ids = [j.judge_user_id for j in judges]
+    judge_ids += sorted({judge for _, judge in totals if judge not in judge_ids})
+
+    teams = await _reviewed_teams(db, comp_id)
+    member_rows = {team.id: await team_repository.list_members_by_team(db, team.id) for team in teams}
+    user_ids = list({m.user_id for rows_ in member_rows.values() for m in rows_} | {team.leader_user_id for team in teams})
+    user_ids += judge_ids
+    users = {u.id: u.real_name for u in await user_repository.get_by_ids(db, user_ids)}
+
+    items: list[RankingTeamItem] = []
+    for team in teams:
+        judge_scores = []
+        valid_totals: list[Decimal] = []
+        for judge_id in judge_ids:
+            key = (team.id, judge_id)
+            # 指标一项都没打的不算；打了但没打全的也不算一个有效总分
+            scored = bool(criteria) and counts.get(key, 0) == len(criteria)
+            total = totals[key] if scored else None
+            if total is not None:
+                valid_totals.append(total)
+            judge_scores.append(
+                JudgeTotalItem(
+                    judge_user_id=judge_id,
+                    judge_name=users.get(judge_id, "未知用户"),
+                    total=float(total) if total is not None else None,
+                    scored=scored,
+                )
+            )
+        final = None
+        if valid_totals:
+            # 各评委总分取平均，四舍五入保留两位小数
+            average = sum(valid_totals, Decimal("0")) / len(valid_totals)
+            final = float(average.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+        items.append(
+            RankingTeamItem(
+                team_id=team.id,
+                team_name=team.team_name,
+                members=[
+                    {"user_id": m.user_id, "real_name": users.get(m.user_id, "未知用户"), "member_role": m.member_role}
+                    for m in member_rows[team.id]
+                ],
+                final_score=final,
+                judge_count=len(judge_ids),
+                scored_count=sum(1 for s in judge_scores if s.scored),
+                # 每个评委打了多少只有管理员能看
+                judge_scores=judge_scores if user.role == "admin" else [],
+            )
+        )
+    _rank_teams(items)
+
+    return CompetitionRankingResponse(
+        comp_id=comp_id,
+        comp_name=competition.comp_name,
+        phase=competition.phase,
+        finished=finished,
+        review_start=str(competition.review_start) if competition.review_start else None,
+        review_end=str(competition.review_end) if competition.review_end else None,
+        total_max=round(sum(float(c.score_max) for c in criteria), 2),
+        judge_count=len(judge_ids),
+        criteria=[
+            CriterionScoreItem(
+                criterion_id=c.id,
+                criterion_name=c.criterion_name,
+                criterion_desc=c.criterion_desc,
+                score_max=float(c.score_max),
+                sort=sort,
+            )
+            for sort, c in enumerate(criteria)
+        ],
+        teams=items,
+    )

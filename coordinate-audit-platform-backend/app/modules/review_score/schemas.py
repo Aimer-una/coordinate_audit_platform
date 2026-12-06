@@ -60,3 +60,45 @@ class CompetitionReviewResponse(BaseModel):
     can_score: bool = False
     lock_reason: str = ""
     teams: list[ReviewTeamItem]
+
+
+class JudgeTotalItem(BaseModel):
+    """某位评委对某支队伍的总分（只有管理员能看到明细）"""
+
+    judge_user_id: int
+    judge_name: str
+    # 每项指标都打了才有总分；一项都没打或者打了一部分都是 None
+    total: float | None = None
+    scored: bool = False
+
+
+class RankingTeamItem(BaseModel):
+    """排行榜上的一支队伍"""
+
+    team_id: int
+    team_name: str
+    members: list[dict]
+    # 并列名次：分数相同名次相同，下一个名次顺延；没有评委打完分的不排名
+    rank: int | None = None
+    # 最终分数：各评委总分（每项都打了的才算）的平均值，保留两位小数
+    final_score: float | None = None
+    judge_count: int = 0
+    scored_count: int = 0
+    judge_scores: list[JudgeTotalItem] = []
+
+
+class CompetitionRankingResponse(BaseModel):
+    """某场比赛的排行榜"""
+
+    comp_id: int
+    comp_name: str
+    phase: str
+    # 评审是否已经结束（过了评审截止时间，或被管理员关闭）
+    finished: bool = False
+    review_start: str | None = None
+    review_end: str | None = None
+    # 各项满分之和
+    total_max: float = 0
+    judge_count: int = 0
+    criteria: list[CriterionScoreItem] = []
+    teams: list[RankingTeamItem] = []

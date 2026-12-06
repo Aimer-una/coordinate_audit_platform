@@ -49,6 +49,12 @@ const router = createRouter({
           component: () => import('@/views/CompetitionView.vue'),
           meta: { title: '竞赛管理', requiresAuth: true, roles: ['admin'] },
         },
+        {
+          path: 'competitions/:compId/ranking',
+          name: 'adminRanking',
+          component: () => import('@/views/RankingDetailView.vue'),
+          meta: { title: '比赛排名', requiresAuth: true, roles: ['admin'] },
+        },
       ],
     },
     {
@@ -86,6 +92,18 @@ const router = createRouter({
           meta: { title: '创建队伍', requiresAuth: true, roles: ['student'] },
         },
         {
+          path: 'rankings',
+          name: 'studentRankings',
+          component: () => import('@/views/RankingListView.vue'),
+          meta: { title: '比赛排名', requiresAuth: true, roles: ['student'] },
+        },
+        {
+          path: 'rankings/:compId',
+          name: 'studentRanking',
+          component: () => import('@/views/RankingDetailView.vue'),
+          meta: { title: '比赛排名', requiresAuth: true, roles: ['student'] },
+        },
+        {
           path: 'competitions/:compId/application',
           name: 'applicationDetail',
           component: () => import('@/views/ApplicationDetailView.vue'),
@@ -114,6 +132,18 @@ const router = createRouter({
           name: 'teacherJudging',
           component: () => import('@/views/JudgeCompetitionsView.vue'),
           meta: { title: '我的评审', requiresAuth: true, roles: ['teacher'] },
+        },
+        {
+          path: 'rankings',
+          name: 'teacherRankings',
+          component: () => import('@/views/RankingListView.vue'),
+          meta: { title: '比赛排名', requiresAuth: true, roles: ['teacher'] },
+        },
+        {
+          path: 'rankings/:compId',
+          name: 'teacherRanking',
+          component: () => import('@/views/RankingDetailView.vue'),
+          meta: { title: '比赛排名', requiresAuth: true, roles: ['teacher'] },
         },
         {
           path: 'judging/:compId',

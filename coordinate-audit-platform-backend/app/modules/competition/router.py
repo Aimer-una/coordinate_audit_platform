@@ -5,7 +5,12 @@ from app.modules.competition import service
 from app.modules.competition_judge import service as judge_service
 from app.modules.review_criterion import service as criterion_service
 from app.modules.review_score import service as score_service
-from app.modules.review_score.schemas import CompetitionReviewResponse, ReviewTeamItem, ScoreSetRequest
+from app.modules.review_score.schemas import (
+    CompetitionRankingResponse,
+    CompetitionReviewResponse,
+    ReviewTeamItem,
+    ScoreSetRequest,
+)
 from app.modules.review_criterion.schemas import (
     CompetitionCriteriaResponse,
     CompetitionCriteriaSetRequest,
@@ -63,6 +68,12 @@ async def set_scores(comp_id: int, team_id: int, req: ScoreSetRequest, db: DB, u
     return await score_service.set_scores(db, user, comp_id, team_id, req.scores)
 
 
+@router.get("/{comp_id}/ranking", response_model=CompetitionRankingResponse)
+async def get_ranking(comp_id: int, db: DB, user: CurrentUser):
+    """某场比赛的排行榜：管理员随时可看；其他角色要等评审结束"""
+    return await score_service.get_ranking(db, user, comp_id)
+
+
 @router.get("/judging", response_model=list[JudgingCompetitionItem])
 async def list_judging(db: DB, user: CurrentUser):
     """我当评委的比赛（老师端「我的评审」）。固定路径，必须排在 /{comp_id}/... 之前"""
@@ -82,6 +93,7 @@ async def set_judges(comp_id: int, req: CompetitionJudgeSetRequest, db: DB, admi
 
 
 @router.get("", response_model=CompetitionListResponse)
-async def list_competitions(db: DB, user: CurrentUser):
-    """比赛列表：管理员返回全部，其他角色只返回申报期内的开放比赛"""
-    return await service.list_for_user(db, user.role)
+async def list_competitions(db: DB, user: CurrentUser, finished_only: bool = False):
+    """比赛列表：管理员返回全部，其他角色只返回申报期内的开放比赛；
+    finished_only=true 时只返回评审已结束的比赛（「比赛排名」入口页用）"""
+    return await service.list_for_user(db, user.role, finished_only)

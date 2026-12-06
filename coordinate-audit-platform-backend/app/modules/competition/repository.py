@@ -54,3 +54,20 @@ async def list_for_students(db: AsyncSession, now: datetime) -> list[Competition
         .order_by(Competition.end_time.is_(None).asc(), Competition.end_time.asc())
     )
     return list(result.scalars().all())
+
+
+async def list_finished(db: AsyncSession, now: datetime) -> list[Competition]:
+    """评审已结束的比赛：过了评审截止时间，或被管理员手动关闭。排行榜入口用。
+
+    没填评审截止时间又没手动关闭的比赛不算结束（评审还没完，排名不能公开）。
+    """
+    result = await db.execute(
+        select(Competition)
+        .where(
+            Competition.is_deleted == 0,
+            Competition.status.not_in(["draft"]),
+            (Competition.status == "closed") | (Competition.review_end < now),
+        )
+        .order_by(Competition.review_end.desc())
+    )
+    return list(result.scalars().all())

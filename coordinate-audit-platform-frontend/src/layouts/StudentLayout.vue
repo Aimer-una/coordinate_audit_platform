@@ -42,6 +42,9 @@ function handleLogout() {
           <router-link to="/student/competitions" class="nav-item" active-class="nav-item--active">
             比赛列表
           </router-link>
+          <router-link to="/student/rankings" class="nav-item" active-class="nav-item--active">
+            比赛排名
+          </router-link>
           <router-link to="/student/my-teams" class="nav-item" active-class="nav-item--active">
             我的队伍
           </router-link>
