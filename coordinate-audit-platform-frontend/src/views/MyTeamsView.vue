@@ -70,6 +70,15 @@ onMounted(fetchList)
               <span class="comp-label">已关联比赛：</span>
               <span class="comp-name-text">{{ t.comp_name }}</span>
               <el-tag :type="PHASE[t.comp_phase]?.type || 'info'" size="small">{{ t.comp_phase }}</el-tag>
+              <el-button
+                v-if="t.my_role === 'leader' && t.apply_status === 'draft' && !t.comp_id"
+                link
+                type="primary"
+                size="small"
+                @click.stop="router.push({ name: 'teamDetail', params: { teamId: t.id } })"
+              >
+                去选择比赛
+              </el-button>
             </template>
             <span v-else class="comp-none">暂未关联比赛项目</span>
           </div>
@@ -84,6 +93,11 @@ onMounted(fetchList)
                 {{ ROLE[m.member_role]?.label || m.member_role }}
               </el-tag>
             </div>
+          </div>
+          <div class="card-footer">
+            <el-button text bg @click="router.push({ name: 'teamDetail', params: { teamId: t.id } })">
+              查看详情
+            </el-button>
           </div>
         </el-card>
       </div>
@@ -198,6 +212,14 @@ onMounted(fetchList)
 .member-name {
   font-size: 13px;
   color: #374151;
+}
+
+.card-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 12px;
+  margin-top: 12px;
+  border-top: 1px solid #f1f5f9;
 }
 
 .empty-btn {

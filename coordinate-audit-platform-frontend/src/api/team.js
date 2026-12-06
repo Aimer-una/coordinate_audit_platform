@@ -22,3 +22,10 @@ export const approveApplication = (teamId) => request.post(`/teams/${teamId}/rev
 /** 指导老师：驳回申报（submitted → teacher_reject），驳回理由必填 */
 export const rejectApplication = (teamId, rejectReason) =>
   request.post(`/teams/${teamId}/review/reject`, { reject_reason: rejectReason })
+
+/** 队伍详情（队长/队友/指导老师都能看） */
+export const getTeamDetail = (teamId) => request.get(`/teams/${teamId}`)
+
+/** 队长给队伍绑定/更换比赛（队伍提交过申报后不能再换） */
+export const setTeamCompetition = (teamId, compId) =>
+  request.put(`/teams/${teamId}/competition`, { comp_id: compId })

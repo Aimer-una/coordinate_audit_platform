@@ -75,11 +75,11 @@ async function handleSubmit() {
       teacher_ids: form.teacher_ids,
     })
     ElMessage.success(`队伍「${data.team_name}」创建成功`)
-    // 绑定了比赛就直接去该比赛的申报页上传申报书；没绑比赛就去「我的队伍」
+    // 绑定了比赛就直接去该比赛的申报页上传申报书；没绑比赛就去队伍详情页选择比赛
     await router.push(
       data.comp_id
         ? { name: 'applicationDetail', params: { compId: data.comp_id } }
-        : { name: 'myTeams' },
+        : { name: 'teamDetail', params: { teamId: data.id } },
     )
   } catch {
     // 错误提示已在拦截器里弹出

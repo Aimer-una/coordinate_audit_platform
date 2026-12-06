@@ -31,6 +31,7 @@ from app.modules.apply_team.schemas import (
     TeamCreateRequest,
     TeamCreateResponse,
     TeamMemberItem,
+    TeamDetail,
 )
 from app.modules.attachment import repository as attachment_repository
 from app.modules.attachment.models import Attachment
@@ -41,6 +42,31 @@ from app.modules.team_member import repository as team_member_repository
 from app.modules.team_member.models import TeamMember
 
 logger = logging.getLogger(__name__)
+
+
+async def check_team_fits_competition(
+    db: AsyncSession, comp_id: int, student_ids: list[int], teacher_ids: list[int]
+) -> None:
+    """校验一支队伍能否关联到某比赛，不满足就抛 400/404。创建队伍和绑定/更换比赛共用。
+
+    student_ids 是队长 + 队友；指导老师不算占名额（一个老师可以带同一比赛的多支队伍）。
+    """
+    competition = await competition_repository.get_by_id(db, comp_id)
+    if competition is None or competition.is_deleted == 1:
+        raise NotFoundError("比赛项目不存在")
+    if competition.phase != "报名中":
+        raise BadRequestError("该比赛当前不在申报期，无法关联")
+    if len(student_ids) - 1 > competition.max_members:
+        raise BadRequestError(f"该比赛每队最多 {competition.max_members} 名队友")
+    if len(teacher_ids) > competition.max_teachers:
+        raise BadRequestError(f"该比赛最多 {competition.max_teachers} 名指导老师")
+    # 同一比赛每人只能报一支队伍（队长和队友都算）
+    applied_ids = await repository.get_student_user_ids_by_comp(db, comp_id)
+    conflict_ids = set(student_ids) & applied_ids
+    if conflict_ids:
+        conflicted = await user_repository.get_by_ids(db, list(conflict_ids))
+        names = "、".join(f"{u.real_name}（{u.username}）" for u in conflicted)
+        raise BadRequestError(f"{names} 已报名过该比赛，同一比赛每人只能有一支队伍")
 
 
 async def create_team(db: AsyncSession, user: SysUser, req: TeamCreateRequest) -> TeamCreateResponse:
@@ -63,22 +89,7 @@ async def create_team(db: AsyncSession, user: SysUser, req: TeamCreateRequest) -
     # 比赛项目校验（选填，填了就必须处于“报名中”阶段——含存在性/发布状态/申报期/人数上限的等价判断）
     competition = None
     if req.comp_id is not None:
-        competition = await competition_repository.get_by_id(db, req.comp_id)
-        if competition is None or competition.is_deleted == 1:
-            raise NotFoundError("比赛项目不存在")
-        if competition.phase != "报名中":
-            raise BadRequestError("该比赛当前不在申报期，无法创建队伍")
-        if len(member_ids) > competition.max_members:
-            raise BadRequestError(f"该比赛每队最多 {competition.max_members} 名队友")
-        if len(teacher_ids) > competition.max_teachers:
-            raise BadRequestError(f"该比赛最多 {competition.max_teachers} 名指导老师")
-        # 同一比赛每人只能报一支队伍（队长和队友都算；指导老师不限，可带同赛多队）
-        applied_ids = await repository.get_student_user_ids_by_comp(db, req.comp_id)
-        conflict_ids = {user.id, *member_ids} & applied_ids
-        if conflict_ids:
-            conflicted = await user_repository.get_by_ids(db, list(conflict_ids))
-            names = "、".join(f"{u.real_name}（{u.username}）" for u in conflicted)
-            raise BadRequestError(f"{names} 已报名过该比赛，同一比赛每人只能有一支队伍")
+        await check_team_fits_competition(db, req.comp_id, [user.id, *member_ids], teacher_ids)
 
     # 队友校验：必须都是正常状态的学生账号
     members = await user_repository.get_by_ids(db, member_ids)
@@ -164,6 +175,74 @@ async def list_my_teams(db: AsyncSession, user: SysUser) -> list[MyTeamItem]:
             )
         )
     return items
+
+
+def _team_detail(team: ApplyTeam, my_role: str, comp, members, users) -> TeamDetail:
+    """队伍详情；can_change_comp 表示当前用户能不能给队伍绑定/更换比赛"""
+    return TeamDetail(
+        id=team.id,
+        team_name=team.team_name,
+        apply_status=team.apply_status,
+        my_role=my_role,
+        comp_id=team.comp_id,
+        comp_name=comp.comp_name if comp is not None else None,
+        comp_phase=comp.phase if comp is not None else None,
+        members=[
+            MyTeamMemberItem(
+                user_id=m.user_id, real_name=users.get(m.user_id, "未知用户"), member_role=m.member_role
+            )
+            for m in members
+        ],
+        create_time=team.create_time,
+        # 没提交过申报（draft）才能换比赛；提交过以后材料和历史版本都挂在这个比赛下
+        can_change_comp=my_role == "leader" and team.apply_status == "draft",
+    )
+
+
+async def get_team_detail(db: AsyncSession, user: SysUser, team_id: int) -> TeamDetail:
+    """队伍详情：队伍里的成员（队长/队友/指导老师）都能看"""
+    team = await _get_team_or_404(db, team_id)
+    role = await team_member_repository.get_role(db, team_id, user.id)
+    if role is None and user.role != "admin":
+        raise ForbiddenError("你不在该队伍中")
+    member_rows = await repository.list_members_by_team(db, team_id)
+    users = {u.id: u.real_name for u in await user_repository.get_by_ids(db, [m.user_id for m in member_rows])}
+    comp = (await competition_repository.get_by_id(db, team.comp_id)) if team.comp_id else None
+    return _team_detail(team, role, comp, member_rows, users)
+
+
+async def set_team_competition(
+    db: AsyncSession, user: SysUser, team_id: int, comp_id: int
+) -> TeamDetail:
+    """队长给队伍绑定/更换比赛：只能队长操作，且队伍还没提交过申报（draft）"""
+    team = await _get_team_or_404(db, team_id)
+    if user.role != "admin" and await team_member_repository.get_role(db, team_id, user.id) != "leader":
+        raise ForbiddenError("只有队长可以给队伍选择比赛")
+    if team.apply_status != "draft":
+        raise BadRequestError("队伍已提交过申报，不能再更换比赛")
+    if team.comp_id == comp_id:
+        raise BadRequestError("队伍已经关联了该比赛")
+    member_rows = await repository.list_members_by_team(db, team_id)
+    student_ids = [team.leader_user_id] + [
+        m.user_id for m in member_rows if m.member_role == "member"
+    ]
+    teacher_ids = [m.user_id for m in member_rows if m.member_role == "teacher"]
+    await check_team_fits_competition(db, comp_id, student_ids, teacher_ids)
+
+    old_comp_id = team.comp_id
+    team.comp_id = comp_id
+    await db.commit()
+    logger.info("队伍 %d（%s）关联比赛：%s -> %d", team.id, team.team_name, old_comp_id, comp_id)
+    comp = await competition_repository.get_by_id(db, comp_id)
+    users = {u.id: u.real_name for u in await user_repository.get_by_ids(db, [m.user_id for m in member_rows])}
+    return _team_detail(team, "leader", comp, member_rows, users)
+
+
+async def _get_team_or_404(db: AsyncSession, team_id: int) -> ApplyTeam:
+    team = await repository.get_by_id(db, team_id)
+    if team is None or team.is_deleted == 1:
+        raise NotFoundError("队伍不存在")
+    return team
 
 
 async def get_application(db: AsyncSession, user: SysUser, comp_id: int) -> ApplicationView:
@@ -526,16 +605,12 @@ async def get_review_detail(db: AsyncSession, user: SysUser, team_id: int) -> Te
 
 
 async def get_member_detail(db: AsyncSession, user: SysUser, team_id: int, member_user_id: int) -> MemberDetailItem:
-    """老师查看队伍里某位成员（学生/老师）的个人信息（届/班级等）"""
-    from app.modules.team_member import repository as team_member_repository
-
+    """查看队伍里某位成员（学生/老师）的个人信息（届/班级等）：队伍里的成员都能看"""
     team = await repository.get_by_id(db, team_id)
     if team is None or team.is_deleted == 1:
         raise NotFoundError("队伍不存在")
-    if user.role != "admin":
-        role = await team_member_repository.get_role(db, team_id, user.id)
-        if role is None or role != "teacher":
-            raise ForbiddenError("只有该队伍的指导老师可以查看成员信息")
+    if user.role != "admin" and await team_member_repository.get_role(db, team_id, user.id) is None:
+        raise ForbiddenError("只有该队伍的成员可以查看成员信息")
     # 只能看本队伍成员，防止拿接口扫全站用户
     member_rows = await repository.list_members_by_team(db, team_id)
     member = next((m for m in member_rows if m.user_id == member_user_id), None)

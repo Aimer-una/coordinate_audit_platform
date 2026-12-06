@@ -52,6 +52,20 @@ class MyTeamItem(BaseModel):
     members: list[MyTeamMemberItem]
 
 
+class TeamDetail(MyTeamItem):
+    """队伍详情：在「我的队伍」条目基础上多了创建时间和能否更换比赛"""
+
+    create_time: datetime
+    # 只有队长、且队伍还没提交过申报（draft）时才能绑定/更换比赛
+    can_change_comp: bool
+
+
+class TeamCompetitionRequest(BaseModel):
+    """队长给队伍绑定/更换比赛的请求体"""
+
+    comp_id: int = Field(description="要关联的比赛项目 id")
+
+
 class ApplicationShenbaoItem(BaseModel):
     """当前申报书（最新版本下 tag=申报书 的有效附件）"""
 
@@ -145,7 +159,7 @@ class TeacherTeamItem(BaseModel):
 
 
 class MemberDetailItem(BaseModel):
-    """成员个人信息（老师端点开成员行时查看）"""
+    """成员个人信息（老师端 / 学生端点开成员时查看）"""
 
     user_id: int
     username: str

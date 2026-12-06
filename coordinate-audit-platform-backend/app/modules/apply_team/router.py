@@ -12,7 +12,9 @@ from app.modules.apply_team.schemas import (
     ReviewRejectRequest,
     TeacherTeamItem,
     TeamCreateRequest,
+    TeamCompetitionRequest,
     TeamCreateResponse,
+    TeamDetail,
 )
 
 # 队伍相关：建队 / 我的队伍 / 申报书生命周期
@@ -29,6 +31,18 @@ async def create_team(req: TeamCreateRequest, db: DB, user: CurrentUser):
 async def list_my_teams(db: DB, user: CurrentUser):
     """当前登录用户所属的全部队伍（队长/队员/指导老师身份都会返回）"""
     return await service.list_my_teams(db, user)
+
+
+@router.get("/{team_id}", response_model=TeamDetail)
+async def get_team_detail(team_id: int, db: DB, user: CurrentUser):
+    """队伍详情：队伍里的成员（队长/队友/指导老师）都能查看"""
+    return await service.get_team_detail(db, user, team_id)
+
+
+@router.put("/{team_id}/competition", response_model=TeamDetail)
+async def set_team_competition(team_id: int, req: TeamCompetitionRequest, db: DB, user: CurrentUser):
+    """队长给队伍绑定/更换比赛：只能队长操作，队伍提交过申报后不能再换"""
+    return await service.set_team_competition(db, user, team_id, req.comp_id)
 
 
 @router.get("/application", response_model=ApplicationView)
@@ -51,7 +65,7 @@ async def get_review_detail(team_id: int, db: DB, user: CurrentUser):
 
 @router.get("/{team_id}/members/{member_user_id}", response_model=MemberDetailItem)
 async def get_member_detail(team_id: int, member_user_id: int, db: DB, user: CurrentUser):
-    """指导老师查看队伍某位成员的个人信息（学号/学院/届/班级）"""
+    """查看队伍某位成员的个人信息（学号/学院/届/班级）：队伍里的成员都能看"""
     return await service.get_member_detail(db, user, team_id, member_user_id)
 
 

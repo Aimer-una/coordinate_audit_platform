@@ -68,6 +68,12 @@ const router = createRouter({
           meta: { title: '我的队伍', requiresAuth: true, roles: ['student'] },
         },
         {
+          path: 'teams/:teamId',
+          name: 'teamDetail',
+          component: () => import('@/views/TeamDetailView.vue'),
+          meta: { title: '队伍详情', requiresAuth: true, roles: ['student'] },
+        },
+        {
           path: 'team/create',
           name: 'teamCreate',
           component: () => import('@/views/TeamCreateView.vue'),
