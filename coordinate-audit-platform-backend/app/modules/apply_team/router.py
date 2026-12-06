@@ -17,6 +17,7 @@ from app.modules.apply_team.schemas import (
     TeamCompetitionRequest,
     TeamCreateResponse,
     TeamDetail,
+    TeamLeaveRequest,
 )
 
 # 队伍相关：建队 / 我的队伍 / 申报书生命周期
