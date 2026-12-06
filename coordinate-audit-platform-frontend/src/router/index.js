@@ -68,6 +68,12 @@ const router = createRouter({
           meta: { title: '我的队伍', requiresAuth: true, roles: ['student'] },
         },
         {
+          path: 'messages',
+          name: 'studentMessages',
+          component: () => import('@/views/MessageCenterView.vue'),
+          meta: { title: '我的消息', requiresAuth: true, roles: ['student'] },
+        },
+        {
           path: 'teams/:teamId',
           name: 'teamDetail',
           component: () => import('@/views/TeamDetailView.vue'),
@@ -96,6 +102,12 @@ const router = createRouter({
           name: 'teacherReviewList',
           component: () => import('@/views/TeacherReviewListView.vue'),
           meta: { title: '申报审核', requiresAuth: true, roles: ['teacher'] },
+        },
+        {
+          path: 'messages',
+          name: 'teacherMessages',
+          component: () => import('@/views/MessageCenterView.vue'),
+          meta: { title: '我的消息', requiresAuth: true, roles: ['teacher'] },
         },
         {
           path: 'review/:teamId',

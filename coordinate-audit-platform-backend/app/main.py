@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.core.exceptions import ApplicationError
 from app.modules.apply_file_version.router import router as file_router
 from app.modules.apply_team.router import router as team_router
+from app.modules.message.router import router as message_router
 from app.modules.competition.router import router as competition_router
 from app.modules.sys_roster.router import router as roster_router
 from app.modules.sys_user.router import router as user_router
@@ -62,6 +63,7 @@ app.include_router(roster_router)
 app.include_router(competition_router)
 app.include_router(team_router)
 app.include_router(file_router)
+app.include_router(message_router)
 
 if __name__ == "__main__":
     uvicorn.run(

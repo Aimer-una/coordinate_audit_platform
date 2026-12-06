@@ -20,12 +20,6 @@ const form = reactive({
 
 const rules = {
   team_name: [{ required: true, message: '请输入队伍名称', trigger: 'blur' }],
-  member_ids: [
-    { required: true, type: 'array', min: 1, message: '至少添加 1 名队友', trigger: 'change' },
-  ],
-  teacher_ids: [
-    { required: true, type: 'array', min: 1, message: '至少添加 1 名指导老师', trigger: 'change' },
-  ],
 }
 
 // ---------- 比赛项目下拉 ----------
@@ -74,7 +68,13 @@ async function handleSubmit() {
       member_ids: form.member_ids,
       teacher_ids: form.teacher_ids,
     })
-    ElMessage.success(`队伍「${data.team_name}」创建成功`)
+    // 队伍里一开始只有队长；选好的队友/老师收到邀请，同意后才加入
+    const invited = form.member_ids.length + form.teacher_ids.length
+    ElMessage.success(
+      invited
+        ? `队伍「${data.team_name}」创建成功，已向 ${invited} 人发出入队邀请`
+        : `队伍「${data.team_name}」创建成功，可在队伍详情页邀请队友和指导老师`,
+    )
     // 绑定了比赛就直接去该比赛的申报页上传申报书；没绑比赛就去队伍详情页选择比赛
     await router.push(
       data.comp_id
@@ -110,7 +110,7 @@ onMounted(async () => {
       <div class="header-text">
         <h2 class="page-title">创建队伍</h2>
         <p class="page-desc">
-          队长是你自己；拉至少 1 名队友和 1 名指导老师；选填比赛项目后人数上限以比赛设置为准
+          队长是你自己；可以在这里邀请队友和指导老师（对方同意后才加入），也可以创建后再邀请；提交申报前至少需要 1 名队友和 1 名指导老师
         </p>
       </div>
     </div>
@@ -142,7 +142,7 @@ onMounted(async () => {
         </div>
       </el-form-item>
 
-      <el-form-item label="队友（至少 1 名，不含自己）" prop="member_ids">
+      <el-form-item label="邀请队友（选填，不含自己）" prop="member_ids">
         <el-select
           v-model="form.member_ids"
           multiple
@@ -165,10 +165,12 @@ onMounted(async () => {
             </div>
           </el-option>
         </el-select>
-        <div class="hint">只能搜索到已注册的同学；未注册的同学请先联系管理员发激活码注册</div>
+        <div class="hint">
+          只能搜索到已注册的同学；对方在「我的消息」里同意邀请后才会加入队伍。未注册的同学请先联系管理员发激活码注册
+        </div>
       </el-form-item>
 
-      <el-form-item label="指导老师（至少 1 名）" prop="teacher_ids">
+      <el-form-item label="邀请指导老师（选填）" prop="teacher_ids">
         <el-select
           v-model="form.teacher_ids"
           multiple

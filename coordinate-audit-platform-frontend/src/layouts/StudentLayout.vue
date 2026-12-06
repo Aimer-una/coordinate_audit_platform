@@ -1,11 +1,23 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { SwitchButton } from '@element-plus/icons-vue'
 import { clearAuth, getUser } from '@/utils/auth'
+import { UNREAD_POLL_MS, refreshUnread, unreadCount } from '@/utils/messageBadge'
 
 const router = useRouter()
 const user = computed(() => getUser())
+
+// 未读消息角标：进入时拉一次，之后定时轮询
+let unreadTimer = null
+onMounted(() => {
+  refreshUnread()
+  unreadTimer = setInterval(refreshUnread, UNREAD_POLL_MS)
+})
+onBeforeUnmount(() => {
+  clearInterval(unreadTimer)
+  unreadCount.value = 0
+})
 
 function handleLogout() {
   clearAuth()
@@ -32,6 +44,9 @@ function handleLogout() {
           </router-link>
           <router-link to="/student/my-teams" class="nav-item" active-class="nav-item--active">
             我的队伍
+          </router-link>
+          <router-link to="/student/messages" class="nav-item" active-class="nav-item--active">
+            <el-badge :value="unreadCount" :max="99" :hidden="unreadCount === 0">消息</el-badge>
           </router-link>
           <router-link to="/student/team/create" class="nav-item" active-class="nav-item--active">
             创建队伍
@@ -124,6 +139,14 @@ function handleLogout() {
   color: #4b5563;
   text-decoration: none;
   transition: all 0.2s;
+}
+
+.nav-item :deep(.el-badge) {
+  font-size: 14px;
+}
+
+.nav-item--active :deep(.el-badge__content) {
+  border: none;
 }
 
 .nav-item:hover {

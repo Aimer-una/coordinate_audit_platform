@@ -16,6 +16,8 @@ from app.modules.apply_file_version.models import ApplyFileVersion
 from app.modules.apply_file_version.service import ALLOWED_EXTS
 from app.modules.apply_team import repository
 from app.modules.apply_team.models import ApplyTeam
+from app.modules.message import repository as message_repository
+from app.modules.message.schemas import TeamInviteItem
 from app.modules.apply_team.schemas import (
     ApplicationShenbaoItem,
     ApplicationTeamItem,
@@ -45,11 +47,18 @@ logger = logging.getLogger(__name__)
 
 
 async def check_team_fits_competition(
-    db: AsyncSession, comp_id: int, student_ids: list[int], teacher_ids: list[int]
+    db: AsyncSession,
+    comp_id: int,
+    student_ids: list[int],
+    teacher_ids: list[int],
+    exclude_team_id: int | None = None,
 ) -> None:
-    """校验一支队伍能否关联到某比赛，不满足就抛 400/404。创建队伍和绑定/更换比赛共用。
+    """校验一支队伍能否关联到某比赛，不满足就抛 400/404。
+    创建队伍、绑定/更换比赛、同意入队邀请共用。
 
     student_ids 是队长 + 队友；指导老师不算占名额（一个老师可以带同一比赛的多支队伍）。
+    exclude_team_id：同意入队邀请时传队伍 id —— 这支队伍本来就关联着该比赛，
+    它自己的成员不算「已报名过该比赛」，否则谁都无法同意邀请。
     """
     competition = await competition_repository.get_by_id(db, comp_id)
     if competition is None or competition.is_deleted == 1:
@@ -62,6 +71,9 @@ async def check_team_fits_competition(
         raise BadRequestError(f"该比赛最多 {competition.max_teachers} 名指导老师")
     # 同一比赛每人只能报一支队伍（队长和队友都算）
     applied_ids = await repository.get_student_user_ids_by_comp(db, comp_id)
+    if exclude_team_id is not None:
+        own_rows = await repository.list_members_by_team(db, exclude_team_id)
+        applied_ids -= {m.user_id for m in own_rows}
     conflict_ids = set(student_ids) & applied_ids
     if conflict_ids:
         conflicted = await user_repository.get_by_ids(db, list(conflict_ids))
@@ -70,10 +82,10 @@ async def check_team_fits_competition(
 
 
 async def create_team(db: AsyncSession, user: SysUser, req: TeamCreateRequest) -> TeamCreateResponse:
-    """学生创建队伍：角色校验 -> 比赛校验 -> 成员校验 -> 原子写入。
+    """学生创建队伍：角色校验 -> 比赛校验 -> 账号校验 -> 写入队伍 -> 给队友/老师发邀请。
 
-    队长自己也写一条 team_member（member_role='leader'）；指导老师同样写入
-    team_member（member_role='teacher'），第一位导师同时记到 apply_team.teacher_user_id。
+    队伍里一开始只有队长一个人（team_member 里只有 leader 这一条）；选好的队友和
+    指导老师会收到邀请，对方点同意后才写入 team_member 并加入队伍。
     """
     if user.role != "student":
         raise ForbiddenError("只有学生可以创建队伍")
@@ -87,10 +99,40 @@ async def create_team(db: AsyncSession, user: SysUser, req: TeamCreateRequest) -
         raise BadRequestError("队长不能同时担任指导老师")
 
     # 比赛项目校验（选填，填了就必须处于“报名中”阶段——含存在性/发布状态/申报期/人数上限的等价判断）
-    competition = None
     if req.comp_id is not None:
         await check_team_fits_competition(db, req.comp_id, [user.id, *member_ids], teacher_ids)
 
+    await validate_member_accounts(db, member_ids, teacher_ids)
+
+    # 队伍里一开始只有队长一个人；选好的队友和指导老师收到邀请，同意后才加入
+    team = ApplyTeam(
+        team_name=req.team_name.strip(),
+        comp_id=req.comp_id,
+        leader_user_id=user.id,
+        # 第一位同意邀请的指导老师会记到这里
+        teacher_user_id=None,
+        apply_status="draft",
+    )
+    team = await repository.add_team_with_members(db, team, [(user.id, "leader")])
+
+    # 延迟导入：message.service 会用到本文件的校验函数，放在模块顶部会循环导入
+    from app.modules.message import service as message_service
+
+    await message_service.invite_members(db, user, team.id, member_ids, teacher_ids, accounts_checked=True)
+    return TeamCreateResponse(
+        id=team.id,
+        team_name=team.team_name,
+        comp_id=team.comp_id,
+        apply_status=team.apply_status,
+        members=[TeamMemberItem(user_id=user.id, real_name=user.real_name, member_role="leader")],
+    )
+
+
+async def validate_member_accounts(db: AsyncSession, member_ids: list[int], teacher_ids: list[int]) -> None:
+    """队友必须都是正常状态的学生账号，指导老师必须都是正常状态的教师账号；不满足就抛 400。
+
+    创建队伍和队长发邀请时共用。
+    """
     # 队友校验：必须都是正常状态的学生账号
     members = await user_repository.get_by_ids(db, member_ids)
     if len(members) != len(member_ids):
@@ -106,32 +148,6 @@ async def create_team(db: AsyncSession, user: SysUser, req: TeamCreateRequest) -
     for t in teachers:
         if t.role != "teacher" or t.status != 1:
             raise BadRequestError(f"{t.real_name}（{t.username}）不是可担任指导老师的教师账号")
-
-    team = ApplyTeam(
-        team_name=req.team_name.strip(),
-        comp_id=req.comp_id,
-        leader_user_id=user.id,
-        teacher_user_id=teacher_ids[0],
-        apply_status="draft",
-    )
-    member_specs = (
-        [(user.id, "leader")]
-        + [(mid, "member") for mid in member_ids]
-        + [(tid, "teacher") for tid in teacher_ids]
-    )
-    team = await repository.add_team_with_members(db, team, member_specs)
-
-    name_map = {m.id: m.real_name for m in [*members, *teachers, user]}
-    return TeamCreateResponse(
-        id=team.id,
-        team_name=team.team_name,
-        comp_id=team.comp_id,
-        apply_status=team.apply_status,
-        members=[
-            TeamMemberItem(user_id=uid, real_name=name_map[uid], member_role=role)
-            for uid, role in member_specs
-        ],
-    )
 
 
 async def list_my_teams(db: AsyncSession, user: SysUser) -> list[MyTeamItem]:
@@ -177,7 +193,32 @@ async def list_my_teams(db: AsyncSession, user: SysUser) -> list[MyTeamItem]:
     return items
 
 
-def _team_detail(team: ApplyTeam, my_role: str, comp, members, users) -> TeamDetail:
+async def _invite_items(db: AsyncSession, team_id: int) -> list[TeamInviteItem]:
+    """队伍的邀请记录（待确认/已同意/已拒绝；撤回和失效的不再展示）"""
+    invites = [
+        m
+        for m in await message_repository.list_by_team(db, team_id)
+        if m.status in ("pending", "accepted", "rejected")
+    ]
+    user_ids = [m.receiver_user_id for m in invites]
+    users = {u.id: u.real_name for u in await user_repository.get_by_ids(db, user_ids)}
+    return [
+        TeamInviteItem(
+            message_id=m.id,
+            user_id=m.receiver_user_id,
+            real_name=users.get(m.receiver_user_id, "未知用户"),
+            invite_role=m.invite_role,
+            status=m.status,
+            reject_reason=m.reject_reason,
+            create_time=m.create_time,
+        )
+        for m in invites
+    ]
+
+
+def _team_detail(
+    team: ApplyTeam, my_role: str, comp, members, users, invitations: list[TeamInviteItem]
+) -> TeamDetail:
     """队伍详情；can_change_comp 表示当前用户能不能给队伍绑定/更换比赛"""
     return TeamDetail(
         id=team.id,
@@ -196,6 +237,7 @@ def _team_detail(team: ApplyTeam, my_role: str, comp, members, users) -> TeamDet
         create_time=team.create_time,
         # 没提交过申报（draft）才能换比赛；提交过以后材料和历史版本都挂在这个比赛下
         can_change_comp=my_role == "leader" and team.apply_status == "draft",
+        invitations=invitations,
     )
 
 
@@ -208,7 +250,7 @@ async def get_team_detail(db: AsyncSession, user: SysUser, team_id: int) -> Team
     member_rows = await repository.list_members_by_team(db, team_id)
     users = {u.id: u.real_name for u in await user_repository.get_by_ids(db, [m.user_id for m in member_rows])}
     comp = (await competition_repository.get_by_id(db, team.comp_id)) if team.comp_id else None
-    return _team_detail(team, role, comp, member_rows, users)
+    return _team_detail(team, role, comp, member_rows, users, await _invite_items(db, team_id))
 
 
 async def set_team_competition(
@@ -235,7 +277,7 @@ async def set_team_competition(
     logger.info("队伍 %d（%s）关联比赛：%s -> %d", team.id, team.team_name, old_comp_id, comp_id)
     comp = await competition_repository.get_by_id(db, comp_id)
     users = {u.id: u.real_name for u in await user_repository.get_by_ids(db, [m.user_id for m in member_rows])}
-    return _team_detail(team, "leader", comp, member_rows, users)
+    return _team_detail(team, "leader", comp, member_rows, users, await _invite_items(db, team_id))
 
 
 async def _get_team_or_404(db: AsyncSession, team_id: int) -> ApplyTeam:
@@ -357,6 +399,12 @@ async def _ensure_submittable(db: AsyncSession, user: SysUser, team_id: int) -> 
         raise BadRequestError("该比赛已过申报期，不能提交申报")
     if team.apply_status not in ("draft", "teacher_reject"):
         raise BadRequestError("当前状态不允许提交申报")
+    # 建队时队伍里只有队长，队友和老师要等邀请被同意；人没齐不能提交
+    member_rows = await repository.list_members_by_team(db, team_id)
+    if not any(m.member_role == "member" for m in member_rows):
+        raise BadRequestError("队伍还没有已同意加入的队友，不能提交申报")
+    if not any(m.member_role == "teacher" for m in member_rows):
+        raise BadRequestError("队伍还没有已同意加入的指导老师，不能提交申报")
     return team
 
 

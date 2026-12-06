@@ -3,6 +3,14 @@ import request from './request'
 /** 学生创建队伍：data: { team_name, comp_id?, member_ids, teacher_ids } */
 export const createTeam = (data) => request.post('/teams', data)
 
+/** 队长邀请队友/指导老师：data: { member_ids, teacher_ids }；对方收到消息，同意后才加入 */
+export const inviteTeamMembers = (teamId, data) =>
+  request.post(`/teams/${teamId}/invitations`, data)
+
+/** 队长撤回一条还没处理的邀请；返回这支队伍的全部邀请记录 */
+export const cancelInvitation = (teamId, messageId) =>
+  request.delete(`/teams/${teamId}/invitations/${messageId}`)
+
 /** 当前登录用户所属的全部队伍（队长/队员/指导老师身份都会返回） */
 export const listMyTeams = () => request.get('/teams/mine')
 

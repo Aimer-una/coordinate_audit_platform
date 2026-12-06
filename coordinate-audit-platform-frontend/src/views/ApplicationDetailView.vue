@@ -34,6 +34,12 @@ const canEdit = computed(
 )
 const isRejected = computed(() => applyStatus.value === 'teacher_reject')
 
+// 建队时队伍里只有队长，队友和老师同意邀请后才加入；各至少 1 人才能提交申报
+const teamFull = computed(() => {
+  const members = view.value?.team?.members ?? []
+  return members.some((m) => m.member_role === 'member') && members.some((m) => m.member_role === 'teacher')
+})
+
 // 页面展示用的申报书：本地移除后就不显示（数据库里还在，提交时才真正不带它）
 const shownShenbao = computed(() => (shenbaoRemoved.value ? null : (view.value?.shenbao ?? null)))
 // 页面展示用的佐证材料：去掉本地移除的
@@ -465,6 +471,28 @@ onBeforeUnmount(() => {
       </el-card>
 
       <!-- 统一提交栏：只在可编辑状态显示；所有本地编辑在这里一次提交 -->
+      <!-- 队友/老师还没同意加入：不能提交，引导去队伍详情页看邀请进度 -->
+      <el-alert
+        v-if="canEdit && !teamFull"
+        class="team-alert"
+        type="warning"
+        :closable="false"
+        show-icon
+      >
+        <template #title>队伍成员还没齐，暂时不能提交申报</template>
+        <div class="team-alert-body">
+          提交申报前至少需要 1 名队友和 1 名指导老师同意加入。
+          <el-button
+            link
+            type="primary"
+            size="small"
+            @click="router.push({ name: 'teamDetail', params: { teamId: view.team.id } })"
+          >
+            查看邀请进度
+          </el-button>
+        </div>
+      </el-alert>
+
       <div v-if="canEdit" class="submit-bar">
         <div class="submit-summary">
           <div class="submit-title">{{ isRejected ? '重新提交申报' : '提交申报' }}</div>
@@ -483,7 +511,7 @@ onBeforeUnmount(() => {
           type="primary"
           size="large"
           :loading="uploading"
-          :disabled="missingShenbao"
+          :disabled="missingShenbao || !teamFull"
           @click="handleSubmitApplication"
         >
           {{ isRejected ? '重新提交' : '提交申报' }}
@@ -541,6 +569,21 @@ onBeforeUnmount(() => {
   margin: 4px 0 0;
   font-size: 12px;
   color: #9ca3af;
+}
+
+.team-alert {
+  margin-bottom: 16px;
+  border-radius: 12px;
+}
+
+.team-alert-body {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: 13px;
+  color: #6b7280;
 }
 
 .submit-bar {

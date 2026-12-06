@@ -2,14 +2,17 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
+from app.modules.message.schemas import TeamInviteItem
+
 
 class TeamCreateRequest(BaseModel):
     """学生创建队伍的请求体"""
 
     team_name: str = Field(min_length=1, max_length=100, description="队伍名称")
     comp_id: int | None = Field(default=None, description="申报的比赛项目 id，选填")
-    member_ids: list[int] = Field(min_length=1, description="队友用户 id 列表（不含队长自己）")
-    teacher_ids: list[int] = Field(min_length=1, description="指导老师用户 id 列表")
+    # 建队时队伍里只有队长；这里的队友/老师收到邀请，同意后才加入队伍，所以可以为空
+    member_ids: list[int] = Field(default_factory=list, max_length=50, description="要邀请的队友用户 id（不含队长自己）")
+    teacher_ids: list[int] = Field(default_factory=list, max_length=10, description="要邀请的指导老师用户 id")
 
 
 class TeamMemberItem(BaseModel):
@@ -56,6 +59,8 @@ class TeamDetail(MyTeamItem):
     """队伍详情：在「我的队伍」条目基础上多了创建时间和能否更换比赛"""
 
     create_time: datetime
+    # 队长发出的邀请：pending 待确认 / accepted 已同意 / rejected 已拒绝
+    invitations: list[TeamInviteItem] = []
     # 只有队长、且队伍还没提交过申报（draft）时才能绑定/更换比赛
     can_change_comp: bool
 

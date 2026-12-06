@@ -5,6 +5,8 @@ from fastapi import APIRouter, File, Form, UploadFile
 from app.core.deps import DB, CurrentUser
 from app.core.exceptions import BadRequestError
 from app.modules.apply_team import service
+from app.modules.message import service as message_service
+from app.modules.message.schemas import TeamInviteItem, TeamInviteRequest
 from app.modules.apply_team.schemas import (
     ApplicationView,
     MemberDetailItem,
@@ -23,7 +25,7 @@ router = APIRouter(prefix="/api/teams", tags=["申报队伍"])
 
 @router.post("", response_model=TeamCreateResponse, status_code=201)
 async def create_team(req: TeamCreateRequest, db: DB, user: CurrentUser):
-    """学生创建队伍：拉队友（至少 1 名）和指导老师（至少 1 名），可关联申报的比赛项目"""
+    """学生创建队伍：队伍里先只有队长，选好的队友/指导老师会收到邀请，对方同意后才加入"""
     return await service.create_team(db, user, req)
 
 
@@ -31,18 +33,6 @@ async def create_team(req: TeamCreateRequest, db: DB, user: CurrentUser):
 async def list_my_teams(db: DB, user: CurrentUser):
     """当前登录用户所属的全部队伍（队长/队员/指导老师身份都会返回）"""
     return await service.list_my_teams(db, user)
-
-
-@router.get("/{team_id}", response_model=TeamDetail)
-async def get_team_detail(team_id: int, db: DB, user: CurrentUser):
-    """队伍详情：队伍里的成员（队长/队友/指导老师）都能查看"""
-    return await service.get_team_detail(db, user, team_id)
-
-
-@router.put("/{team_id}/competition", response_model=TeamDetail)
-async def set_team_competition(team_id: int, req: TeamCompetitionRequest, db: DB, user: CurrentUser):
-    """队长给队伍绑定/更换比赛：只能队长操作，队伍提交过申报后不能再换"""
-    return await service.set_team_competition(db, user, team_id, req.comp_id)
 
 
 @router.get("/application", response_model=ApplicationView)
@@ -55,6 +45,30 @@ async def get_application(db: DB, user: CurrentUser, comp_id: int):
 async def list_teacher_teams(db: DB, user: CurrentUser, status: str | None = None):
     """指导老师视角：我指导的全部队伍（status 可选，submitted 即待审核）"""
     return await service.list_teacher_teams(db, user, status)
+
+
+@router.post("/{team_id}/invitations", response_model=list[TeamInviteItem])
+async def invite_team_members(team_id: int, req: TeamInviteRequest, db: DB, user: CurrentUser):
+    """队长邀请队友/指导老师：对方收到消息，同意后才加入队伍"""
+    return await message_service.invite_members(db, user, team_id, req.member_ids, req.teacher_ids)
+
+
+@router.delete("/{team_id}/invitations/{message_id}", response_model=list[TeamInviteItem])
+async def cancel_invitation(team_id: int, message_id: int, db: DB, user: CurrentUser):
+    """队长撤回一条还没处理的邀请；返回这支队伍的全部邀请记录"""
+    return await message_service.cancel_invitation(db, user, team_id, message_id)
+
+
+@router.get("/{team_id}", response_model=TeamDetail)
+async def get_team_detail(team_id: int, db: DB, user: CurrentUser):
+    """队伍详情：队伍里的成员（队长/队友/指导老师）都能查看"""
+    return await service.get_team_detail(db, user, team_id)
+
+
+@router.put("/{team_id}/competition", response_model=TeamDetail)
+async def set_team_competition(team_id: int, req: TeamCompetitionRequest, db: DB, user: CurrentUser):
+    """队长给队伍绑定/更换比赛：只能队长操作，队伍提交过申报后不能再换"""
+    return await service.set_team_competition(db, user, team_id, req.comp_id)
 
 
 @router.get("/{team_id}/review", response_model=TeacherTeamItem)
