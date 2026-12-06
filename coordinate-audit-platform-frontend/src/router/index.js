@@ -50,6 +50,12 @@ const router = createRouter({
           meta: { title: '竞赛管理', requiresAuth: true, roles: ['admin'] },
         },
         {
+          path: 'competitions/create',
+          name: 'adminCompetitionCreate',
+          component: () => import('@/views/CompetitionCreateView.vue'),
+          meta: { title: '创建比赛', requiresAuth: true, roles: ['admin'] },
+        },
+        {
           path: 'competitions/:compId/ranking',
           name: 'adminRanking',
           component: () => import('@/views/RankingDetailView.vue'),
