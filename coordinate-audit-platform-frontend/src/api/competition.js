@@ -23,5 +23,12 @@ export const listCompetitionCriteria = (compId) => request.get(`/competitions/${
 export const setCompetitionCriteria = (compId, items) =>
   request.put(`/competitions/${compId}/criteria`, { items })
 
+/** 某场比赛的评审页数据：队伍、评分指标、我打的分数、能不能打分 */
+export const getCompetitionReview = (compId) => request.get(`/competitions/${compId}/review`)
+
+/** 评委提交 / 修改一支队伍的评分 */
+export const submitTeamScores = (compId, teamId, scores) =>
+  request.put(`/competitions/${compId}/teams/${teamId}/scores`, { scores })
+
 /** 比赛列表：管理员返回全部，学生只返回申报期内的开放比赛 */
 export const listCompetitions = () => request.get('/competitions')

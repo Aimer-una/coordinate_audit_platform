@@ -747,15 +747,21 @@ async def download_shenbao(db: AsyncSession, user: SysUser, team_id: int) -> Res
 
 
 async def download_zuozheng(db: AsyncSession, user: SysUser, team_id: int, attachment_id: int) -> Response:
-    """下载队伍当前的一份佐证材料"""
+    """下载队伍的一份申报材料。
+
+    不限于当前版本：被替换的申报书、被移除的佐证材料也保留在历史版本里，审核时要能追溯。
+    只要求这份附件属于这支队伍的某个版本。
+    """
     team = await repository.get_by_id(db, team_id)
     if team is None or team.is_deleted == 1:
         raise NotFoundError("队伍不存在")
     await _ensure_can_read_application(db, user, team)
     att = await attachment_repository.get_by_id(db, attachment_id)
-    current_ids = {a.id for a in await attachment_repository.list_current_zuozheng(db, team.id)}
-    if att is None or att.id not in current_ids:
-        raise NotFoundError("佐证材料不存在")
+    if att is None:
+        raise NotFoundError("附件不存在")
+    version = await version_repository.get_by_id(db, att.version_id)
+    if version is None or version.team_id != team.id:
+        raise NotFoundError("附件不存在")
     return await _file_response(att)
 
 

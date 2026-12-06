@@ -145,11 +145,11 @@ async def submit_application(
 
 @router.get("/{team_id}/application/document")
 async def download_shenbao(team_id: int, db: DB, user: CurrentUser):
-    """下载当前申报书（队长/队友/指导老师都可下载）"""
+    """下载当前申报书（队伍成员、管理员、这场比赛的评委可下载）"""
     return await service.download_shenbao(db, user, team_id)
 
 
 @router.get("/{team_id}/application/evidence/{attachment_id}")
 async def download_zuozheng(team_id: int, attachment_id: int, db: DB, user: CurrentUser):
-    """下载一份佐证材料（队长/队友/指导老师都可下载）"""
-    return await service.download_attachment_by_id(db, user, team_id, attachment_id)
+    """下载一份申报材料，含历史版本里的（队伍成员、管理员、这场比赛的评委可下载）"""
+    return await service.download_zuozheng(db, user, team_id, attachment_id)

@@ -118,6 +118,8 @@ const editSaving = ref(false)
 const editRef = ref()
 const editRow = ref({})
 const editForm = reactive({ ...initialForm })
+// 打开弹窗时的原始值，提交时用它判断哪些字段真的改了
+const editOriginal = reactive({})
 
 // 已发布的比赛：除四个时间外的字段全部锁定
 const editPublished = computed(() => editRow.value.status === 'open')
@@ -153,6 +155,7 @@ function openEdit(row) {
     review_end: time(row.review_end),
     comp_desc: row.comp_desc || '',
   })
+  Object.assign(editOriginal, editForm)
   editVisible.value = true
 }
 
@@ -174,9 +177,12 @@ async function handleEditSubmit() {
     review_start: editForm.review_start || null,
     review_end: editForm.review_end || null,
   }
-  // 已发布只传四个时间；草稿传全部
+  // 已发布只传四个时间，而且只传和原值不一样的；草稿传全部
+  const changedTimes = Object.fromEntries(
+    Object.entries(times).filter(([key, value]) => value !== (editOriginal[key] || null)),
+  )
   const data = editPublished.value
-    ? times
+    ? changedTimes
     : {
         comp_name: editForm.comp_name,
         comp_type: editForm.comp_type || null,

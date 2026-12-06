@@ -55,6 +55,18 @@ def _check_times(start_time, end_time, review_start, review_end) -> None:
         raise BadRequestError(str(e)) from e
 
 
+def _same_as_before(competition: Competition, field: str, value) -> bool:
+    """这次传上来的值和数据库里的原值是不是一样。
+
+    时间比较时忽略微秒：库里存的时间不带微秒，内存里的对象可能带，
+    直接用 != 比会把没改过的时间误判成改过。
+    """
+    current = getattr(competition, field)
+    if isinstance(current, datetime) and isinstance(value, datetime):
+        return current.replace(microsecond=0) == value.replace(microsecond=0)
+    return current == value
+
+
 async def update_competition(
     db: AsyncSession, comp_id: int, req: CompetitionUpdateRequest, admin_id: int
 ) -> CompetitionItem:
@@ -69,6 +81,9 @@ async def update_competition(
 
     # model_dump(exclude_unset=True) 如果该请求体的有参数没穿，该方法会直接把传的参数去掉，如果不加这个没传的参数值为null，会把原来的数据给替换掉
     changes = req.model_dump(exclude_unset=True)
+    # 传上来但和原值一样的字段不算修改。前端会把表单里的四个时间一起传上来，
+    # 不筛掉的话，没动过的「申报开始时间」也会被下面的锁定规则拦住
+    changes = {field: value for field, value in changes.items() if not _same_as_before(competition, field, value)}
     if not changes:
         # .model_validate()类型转换
         return CompetitionItem.model_validate(competition)
