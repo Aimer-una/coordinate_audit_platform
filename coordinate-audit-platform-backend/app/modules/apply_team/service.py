@@ -1,5 +1,6 @@
 import logging
 import uuid
+from datetime import datetime
 from pathlib import PurePosixPath
 from urllib.parse import quote
 
@@ -194,11 +195,15 @@ async def list_my_teams(db: AsyncSession, user: SysUser) -> list[MyTeamItem]:
 
 
 async def _invite_items(db: AsyncSession, team_id: int) -> list[TeamInviteItem]:
-    """队伍的邀请记录（待确认/已同意/已拒绝；撤回和失效的不再展示）"""
+    """队伍的邀请记录：每个人当前的状态。
+
+    pending 待确认 / accepted 已同意 / rejected 已拒绝 / left 已退出 / kicked 已移出；
+    撤回和失效的不再展示。
+    """
     invites = [
         m
         for m in await message_repository.list_by_team(db, team_id)
-        if m.status in ("pending", "accepted", "rejected")
+        if m.status in ("pending", "accepted", "rejected", "left", "kicked")
     ]
     user_ids = [m.receiver_user_id for m in invites]
     users = {u.id: u.real_name for u in await user_repository.get_by_ids(db, user_ids)}
@@ -278,6 +283,134 @@ async def set_team_competition(
     comp = await competition_repository.get_by_id(db, comp_id)
     users = {u.id: u.real_name for u in await user_repository.get_by_ids(db, [m.user_id for m in member_rows])}
     return _team_detail(team, "leader", comp, member_rows, users, await _invite_items(db, team_id))
+
+
+async def _another_teacher_id(db: AsyncSession, team_id: int) -> int | None:
+    """队伍里还留在队里的任意一位指导老师（优先 id 最小的），没有则 None"""
+    rows = await repository.list_members_by_team(db, team_id)
+    teachers = [m.user_id for m in rows if m.member_role == "teacher"]
+    return teachers[0] if teachers else None
+
+
+async def _ensure_members_editable(db: AsyncSession, user: SysUser, team_id: int) -> tuple[ApplyTeam, str]:
+    """移出成员 / 退出队伍的公共校验：队伍存在 → 调用者在队伍中 → 队伍还没提交过申报。
+
+    返回 (队伍, 调用者在队伍里的身份)。
+    """
+    team = await _get_team_or_404(db, team_id)
+    role = await team_member_repository.get_role(db, team_id, user.id)
+    if role is None and user.role != "admin":
+        raise ForbiddenError("你不在这个队伍中")
+    if team.apply_status != "draft":
+        # 老师审的是「这几个人组成的队伍」的材料，提交后成员就固定了
+        raise BadRequestError("队伍已提交过申报，成员不能再变动")
+    return team, role
+
+
+async def remove_member(db: AsyncSession, user: SysUser, team_id: int, member_user_id: int) -> TeamDetail:
+    """队长把某位成员移出队伍：只能队长操作，且队伍还没提交过申报。被移出的人会收到一条通知"""
+    team, _ = await _ensure_members_editable(db, user, team_id)
+    if user.role != "admin" and await team_member_repository.get_role(db, team_id, user.id) != "leader":
+        raise ForbiddenError("只有队长可以移出成员")
+    target_role = await team_member_repository.get_role(db, team_id, member_user_id)
+    if target_role is None:
+        raise NotFoundError("该用户不在这支队伍中")
+    if target_role == "leader":
+        raise BadRequestError("队长不能移出自己，请使用「退出队伍」")
+
+    await team_member_repository.soft_delete(db, team_id, member_user_id)
+    await message_repository.mark_member_gone(db, team_id, member_user_id, "kicked")
+    # 被移出的正好是队伍登记的指导老师时，换成队伍里剩下的另一位老师
+    if team.teacher_user_id == member_user_id:
+        team.teacher_user_id = await _another_teacher_id(db, team_id)
+    db.add(
+        message_repository.new_notification(
+            receiver_user_id=member_user_id,
+            sender_user_id=user.id,
+            msg_type="team_kicked",
+            team_id=team_id,
+            invite_role=target_role,
+            content="你已被队长移出队伍",
+        )
+    )
+    await db.commit()
+    logger.info("队伍 %d（%s）的成员 %d 被队长移出", team.id, team.team_name, member_user_id)
+    return await get_team_detail(db, user, team_id)
+
+
+async def leave_team(db: AsyncSession, user: SysUser, team_id: int, new_leader_user_id: int | None) -> None:
+    """退出队伍：队伍里任何人都能退。队长退出前必须选一名队友接任，否则队伍就没有人了。
+
+    - 队员 / 指导老师退出：队长收到「xx 退出了队伍」
+    - 队长退出：接任的队友收到「xx 把队长转让给你，并退出了队伍」
+    """
+    team, my_role = await _ensure_members_editable(db, user, team_id)
+    my_role = my_role or "leader"
+    new_leader_role = None
+    if my_role == "leader":
+        # 接任者必须是队伍里现任的队友（队长只能是学生，所以指导老师不能接任）
+        new_leader_role = (
+            await team_member_repository.get_role(db, team_id, new_leader_user_id)
+            if new_leader_user_id is not None
+            else None
+        )
+        if new_leader_role != "member":
+            raise BadRequestError("队长退出前必须选择一名队友接任队长")
+        await team_member_repository.update_role(db, team_id, new_leader_user_id, "leader")
+        team.leader_user_id = new_leader_user_id
+        db.add(
+            message_repository.new_notification(
+                receiver_user_id=new_leader_user_id,
+                sender_user_id=user.id,
+                msg_type="team_left",
+                team_id=team_id,
+                invite_role="leader",
+                content=f"{user.real_name} 把队长转让给你，并退出了队伍",
+            )
+        )
+    else:
+        db.add(
+            message_repository.new_notification(
+                receiver_user_id=team.leader_user_id,
+                sender_user_id=user.id,
+                msg_type="team_left",
+                team_id=team_id,
+                invite_role=my_role,
+                content=f"{user.real_name} 退出了队伍",
+            )
+        )
+
+    await team_member_repository.soft_delete(db, team_id, user.id)
+    await message_repository.mark_member_gone(db, team_id, user.id, "left")
+    if team.teacher_user_id == user.id:
+        team.teacher_user_id = await _another_teacher_id(db, team_id)
+    await db.commit()
+    logger.info("用户 %d 退出了队伍 %d（%s），身份 %s", user.id, team.id, team.team_name, my_role)
+
+
+async def dissolve_team(db: AsyncSession, user: SysUser, team_id: int) -> None:
+    """队长解散队伍：只允许在「队伍里只剩队长一个人、且没提交过申报」时使用。
+
+    这种队伍没有任何连带的东西：成员只有队长，只需要把还没处理的邀请作废。
+    """
+    team, _ = await _ensure_members_editable(db, user, team_id)
+    if user.role != "admin" and await team_member_repository.get_role(db, team_id, user.id) != "leader":
+        raise ForbiddenError("只有队长可以解散队伍")
+    member_rows = await repository.list_members_by_team(db, team_id)
+    if len(member_rows) > 1:
+        raise BadRequestError("队伍里还有其他成员，不能解散；可以先移出成员或转让队长后退出")
+
+    team.is_deleted = 1
+    for row in member_rows:
+        row.is_deleted = 1
+    # 还没处理的邀请一并作废，对方那边显示为「已撤回」
+    now = datetime.now()
+    for invitation in await message_repository.list_by_team(db, team_id):
+        if invitation.status == "pending":
+            invitation.status = "cancelled"
+            invitation.handle_time = now
+    await db.commit()
+    logger.info("队伍 %d（%s）已解散", team.id, team.team_name)
 
 
 async def _get_team_or_404(db: AsyncSession, team_id: int) -> ApplyTeam:

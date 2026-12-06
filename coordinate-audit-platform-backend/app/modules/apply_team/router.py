@@ -71,6 +71,24 @@ async def set_team_competition(team_id: int, req: TeamCompetitionRequest, db: DB
     return await service.set_team_competition(db, user, team_id, req.comp_id)
 
 
+@router.delete("/{team_id}/members/{member_user_id}", response_model=TeamDetail)
+async def remove_member(team_id: int, member_user_id: int, db: DB, user: CurrentUser):
+    """队长把某位成员移出队伍（队伍提交过申报后不能操作）"""
+    return await service.remove_member(db, user, team_id, member_user_id)
+
+
+@router.post("/{team_id}/leave", status_code=204)
+async def leave_team(team_id: int, req: TeamLeaveRequest, db: DB, user: CurrentUser):
+    """退出队伍：任何人都能退；队长必须选一名队友接任"""
+    await service.leave_team(db, user, team_id, req.new_leader_user_id)
+
+
+@router.delete("/{team_id}", status_code=204)
+async def dissolve_team(team_id: int, db: DB, user: CurrentUser):
+    """队长解散队伍：只允许队伍里只剩队长一个人、且没提交过申报时"""
+    await service.dissolve_team(db, user, team_id)
+
+
 @router.get("/{team_id}/review", response_model=TeacherTeamItem)
 async def get_review_detail(team_id: int, db: DB, user: CurrentUser):
     """指导老师查看某支队伍的审核详情（成员/申报书/驳回理由）"""

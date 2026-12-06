@@ -65,6 +65,12 @@ class TeamDetail(MyTeamItem):
     can_change_comp: bool
 
 
+class TeamLeaveRequest(BaseModel):
+    """退出队伍的请求体：队长退出时必须带接任的队友"""
+
+    new_leader_user_id: int | None = Field(default=None, description="接任队长的队友用户 id（队长退出时必填）")
+
+
 class TeamCompetitionRequest(BaseModel):
     """队长给队伍绑定/更换比赛的请求体"""
 

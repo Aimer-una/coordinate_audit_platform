@@ -11,6 +11,17 @@ export const inviteTeamMembers = (teamId, data) =>
 export const cancelInvitation = (teamId, messageId) =>
   request.delete(`/teams/${teamId}/invitations/${messageId}`)
 
+/** 队长把某位成员移出队伍 */
+export const removeTeamMember = (teamId, userId) =>
+  request.delete(`/teams/${teamId}/members/${userId}`)
+
+/** 退出队伍：任何人都能退；队长必须传接任的队友 id */
+export const leaveTeam = (teamId, newLeaderUserId) =>
+  request.post(`/teams/${teamId}/leave`, { new_leader_user_id: newLeaderUserId ?? null })
+
+/** 队长解散队伍（只允许队伍里只剩队长一个人、且没提交过申报时） */
+export const dissolveTeam = (teamId) => request.delete(`/teams/${teamId}`)
+
 /** 当前登录用户所属的全部队伍（队长/队员/指导老师身份都会返回） */
 export const listMyTeams = () => request.get('/teams/mine')
 

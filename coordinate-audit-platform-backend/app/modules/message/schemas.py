@@ -4,7 +4,7 @@ from pydantic import BaseModel, Field
 
 
 class MessageItem(BaseModel):
-    """一条站内消息（目前只有邀请入队）"""
+    """一条站内消息：team_invite 邀请入队（要处理）/ team_left 有人退出 / team_kicked 你被移出"""
 
     id: int
     msg_type: str
@@ -21,6 +21,8 @@ class MessageItem(BaseModel):
     comp_name: str | None = None
     invite_role: str | None = None
     reject_reason: str | None = None
+    # 纯通知（退出 / 被移出队伍）的正文；邀请类消息为空
+    content: str | None = None
 
 
 class MessageListResponse(BaseModel):

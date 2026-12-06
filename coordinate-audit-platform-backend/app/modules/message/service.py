@@ -170,6 +170,7 @@ async def _to_item(message: SysMessage, teams: dict, senders: dict, comps: dict)
         comp_name=comp.comp_name if comp is not None else None,
         invite_role=message.invite_role,
         reject_reason=message.reject_reason,
+        content=message.content,
     )
 
 
