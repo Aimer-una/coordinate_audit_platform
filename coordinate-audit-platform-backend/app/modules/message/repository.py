@@ -64,6 +64,19 @@ async def list_by_team(db: AsyncSession, team_id: int) -> list[SysMessage]:
     return list(result.scalars().all())
 
 
+async def list_events_by_team(db: AsyncSession, team_id: int) -> list[SysMessage]:
+    """某支队伍发生过的「退出 / 被移出 / 队长转让」通知，新的在前（队伍详情页的「队伍动态」用）"""
+    result = await db.execute(
+        select(SysMessage)
+        .where(
+            SysMessage.team_id == team_id,
+            SysMessage.msg_type.in_(["team_left", "team_kicked"]),
+        )
+        .order_by(SysMessage.id.desc())
+    )
+    return list(result.scalars().all())
+
+
 async def add_all(db: AsyncSession, messages: list[SysMessage]) -> None:
     """一次写入多条消息并提交"""
     db.add_all(messages)

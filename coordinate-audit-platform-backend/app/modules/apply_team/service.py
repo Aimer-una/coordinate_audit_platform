@@ -35,6 +35,7 @@ from app.modules.apply_team.schemas import (
     TeamCreateResponse,
     TeamMemberItem,
     TeamDetail,
+    TeamEventItem,
 )
 from app.modules.attachment import repository as attachment_repository
 from app.modules.attachment.models import Attachment
@@ -221,8 +222,40 @@ async def _invite_items(db: AsyncSession, team_id: int) -> list[TeamInviteItem]:
     ]
 
 
+async def _team_events(db: AsyncSession, team_id: int) -> list[TeamEventItem]:
+    """队伍动态：把退出 / 被移出 / 队长转让的通知拼成队伍视角的句子。
+
+    通知表里的 content 是写给收消息的人看的（主语是「你」），放到队伍页面会读不通，
+    所以这里按「谁对谁做了什么」重新拼一句，名字取不到时用「未知用户」。
+    """
+    rows = await message_repository.list_events_by_team(db, team_id)
+    user_ids = {uid for m in rows for uid in (m.sender_user_id, m.receiver_user_id) if uid is not None}
+    users = {u.id: u.real_name for u in await user_repository.get_by_ids(db, list(user_ids))}
+
+    def name(uid):
+        return users.get(uid, "未知用户")
+
+    items = []
+    for m in rows:
+        if m.msg_type == "team_kicked":
+            text = f"{name(m.receiver_user_id)} 被 {name(m.sender_user_id)} 移出队伍"
+        elif m.invite_role == "leader":
+            # 队长转让：发消息的是原队长，收消息的是接任的新队长
+            text = f"{name(m.sender_user_id)} 把队长转让给 {name(m.receiver_user_id)}，并退出了队伍"
+        else:
+            text = f"{name(m.sender_user_id)} 退出了队伍"
+        items.append(TeamEventItem(event_type=m.msg_type, text=text, create_time=m.create_time))
+    return items
+
+
 def _team_detail(
-    team: ApplyTeam, my_role: str, comp, members, users, invitations: list[TeamInviteItem]
+    team: ApplyTeam,
+    my_role: str,
+    comp,
+    members,
+    users,
+    invitations: list[TeamInviteItem],
+    events: list[TeamEventItem],
 ) -> TeamDetail:
     """队伍详情；can_change_comp 表示当前用户能不能给队伍绑定/更换比赛"""
     return TeamDetail(
@@ -243,6 +276,7 @@ def _team_detail(
         # 没提交过申报（draft）才能换比赛；提交过以后材料和历史版本都挂在这个比赛下
         can_change_comp=my_role == "leader" and team.apply_status == "draft",
         invitations=invitations,
+        events=events,
     )
 
 
@@ -255,7 +289,9 @@ async def get_team_detail(db: AsyncSession, user: SysUser, team_id: int) -> Team
     member_rows = await repository.list_members_by_team(db, team_id)
     users = {u.id: u.real_name for u in await user_repository.get_by_ids(db, [m.user_id for m in member_rows])}
     comp = (await competition_repository.get_by_id(db, team.comp_id)) if team.comp_id else None
-    return _team_detail(team, role, comp, member_rows, users, await _invite_items(db, team_id))
+    return _team_detail(
+        team, role, comp, member_rows, users, await _invite_items(db, team_id), await _team_events(db, team_id)
+    )
 
 
 async def set_team_competition(
@@ -282,7 +318,9 @@ async def set_team_competition(
     logger.info("队伍 %d（%s）关联比赛：%s -> %d", team.id, team.team_name, old_comp_id, comp_id)
     comp = await competition_repository.get_by_id(db, comp_id)
     users = {u.id: u.real_name for u in await user_repository.get_by_ids(db, [m.user_id for m in member_rows])}
-    return _team_detail(team, "leader", comp, member_rows, users, await _invite_items(db, team_id))
+    return _team_detail(
+        team, "leader", comp, member_rows, users, await _invite_items(db, team_id), await _team_events(db, team_id)
+    )
 
 
 async def _another_teacher_id(db: AsyncSession, team_id: int) -> int | None:

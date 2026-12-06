@@ -55,12 +55,22 @@ class MyTeamItem(BaseModel):
     members: list[MyTeamMemberItem]
 
 
+class TeamEventItem(BaseModel):
+    """队伍动态里的一条：某人退出 / 被移出 / 队长转让。文字由后端按队伍视角拼好"""
+
+    event_type: str  # team_left 退出（含队长转让）/ team_kicked 被移出
+    text: str
+    create_time: datetime
+
+
 class TeamDetail(MyTeamItem):
     """队伍详情：在「我的队伍」条目基础上多了创建时间和能否更换比赛"""
 
     create_time: datetime
     # 队长发出的邀请：pending 待确认 / accepted 已同意 / rejected 已拒绝
     invitations: list[TeamInviteItem] = []
+    # 队伍动态：发生过的事（按时间倒序）。和邀请记录的区别：那边是每个人当前的状态
+    events: list[TeamEventItem] = []
     # 只有队长、且队伍还没提交过申报（draft）时才能绑定/更换比赛
     can_change_comp: bool
 
