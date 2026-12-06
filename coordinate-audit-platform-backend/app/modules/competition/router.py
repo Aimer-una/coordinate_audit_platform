@@ -3,6 +3,13 @@ from fastapi import APIRouter
 from app.core.deps import DB, AdminUser, CurrentUser
 from app.modules.competition import service
 from app.modules.competition_judge import service as judge_service
+from app.modules.review_criterion import service as criterion_service
+from app.modules.review_score import service as score_service
+from app.modules.review_score.schemas import CompetitionReviewResponse, ReviewTeamItem, ScoreSetRequest
+from app.modules.review_criterion.schemas import (
+    CompetitionCriteriaResponse,
+    CompetitionCriteriaSetRequest,
+)
 from app.modules.competition_judge.schemas import (
     CompetitionJudgeSetRequest,
     CompetitionJudgesResponse,
@@ -30,6 +37,30 @@ async def update_competition(
 ):
     """管理员修改比赛项目：草稿全可改；已发布只能改起止时间（已开始的开始时间锁定）"""
     return await service.update_competition(db, comp_id, req, admin.id)
+
+
+@router.get("/{comp_id}/criteria", response_model=CompetitionCriteriaResponse)
+async def list_criteria(comp_id: int, db: DB, user: CurrentUser):
+    """某场比赛的评分指标（评委打分页、老师端查看标准都用它）"""
+    return await criterion_service.list_criteria(db, comp_id, user)
+
+
+@router.put("/{comp_id}/criteria", response_model=CompetitionCriteriaResponse)
+async def set_criteria(comp_id: int, req: CompetitionCriteriaSetRequest, db: DB, admin: AdminUser):
+    """管理员设置某场比赛的评分指标：传完整列表；有评委打过分之后锁定"""
+    return await criterion_service.set_criteria(db, comp_id, req.items, admin)
+
+
+@router.get("/{comp_id}/review", response_model=CompetitionReviewResponse)
+async def get_review(comp_id: int, db: DB, user: CurrentUser):
+    """某场比赛的评审页数据：队伍、评分指标、我打的分数、现在能不能打分（非评委只能查看）"""
+    return await score_service.get_review(db, user, comp_id)
+
+
+@router.put("/{comp_id}/teams/{team_id}/scores", response_model=ReviewTeamItem)
+async def set_scores(comp_id: int, team_id: int, req: ScoreSetRequest, db: DB, user: CurrentUser):
+    """评委提交 / 修改一支队伍的评分：只在评审时间窗口内，每项指标都要打分"""
+    return await score_service.set_scores(db, user, comp_id, team_id, req.scores)
 
 
 @router.get("/judging", response_model=list[JudgingCompetitionItem])

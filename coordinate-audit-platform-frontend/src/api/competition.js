@@ -16,5 +16,12 @@ export const setCompetitionJudges = (compId, judgeIds) =>
 /** 我当评委的比赛（老师端「我的评审」） */
 export const listJudgingCompetitions = () => request.get('/competitions/judging')
 
+/** 某场比赛的评分指标 */
+export const listCompetitionCriteria = (compId) => request.get(`/competitions/${compId}/criteria`)
+
+/** 设置某场比赛的评分指标：items 是完整列表，顺序即显示顺序 */
+export const setCompetitionCriteria = (compId, items) =>
+  request.put(`/competitions/${compId}/criteria`, { items })
+
 /** 比赛列表：管理员返回全部，学生只返回申报期内的开放比赛 */
 export const listCompetitions = () => request.get('/competitions')

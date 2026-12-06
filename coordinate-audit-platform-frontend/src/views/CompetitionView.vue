@@ -4,11 +4,14 @@ import { ElMessage } from 'element-plus'
 import {
   createCompetition,
   listCompetitions,
+  listCompetitionCriteria,
   listCompetitionJudges,
+  setCompetitionCriteria,
   setCompetitionJudges,
   updateCompetition,
 } from '@/api/competition'
 import { searchUsers } from '@/api/user'
+import { Bottom, Close, Finished, Lock, Medal, Plus, Top, UserFilled } from '@element-plus/icons-vue'
 
 const formRef = ref()
 const submitting = ref(false)
@@ -197,6 +200,8 @@ async function handleEditSubmit() {
 }
 
 // ---------- 指定评委 ----------
+// ---------- 评审设置：评委名单 + 评分指标，两页用同一个锁定条件 ----------
+const setupTab = ref('judges')
 const judgeVisible = ref(false)
 const judgeLoading = ref(false)
 const judgeSaving = ref(false)
@@ -215,7 +220,9 @@ async function openJudges(row) {
   judgeComp.value = row
   judgeIds.value = []
   judgePeople.value = {}
-  judgeReason.value = '只有管理员可以指定评委'
+  judgeReason.value = '只有管理员可以设置'
+  setupTab.value = 'judges'
+  criteria.value = []
   judgeVisible.value = true
   judgeLoading.value = true
   try {
@@ -223,6 +230,8 @@ async function openJudges(row) {
     judgeIds.value = data.judges.map((j) => j.user_id)
     judgePeople.value = Object.fromEntries(data.judges.map((j) => [j.user_id, j]))
     judgeReason.value = data.can_edit ? '' : data.lock_reason
+    // 指标和评委一起锁定，所以这里不再单独判断 can_edit
+    criteria.value = (await listCompetitionCriteria(row.id)).items
   } catch {
     // 错误提示已在拦截器里弹出
   } finally {
@@ -268,6 +277,64 @@ async function handleJudgeSave() {
     // 错误提示已在拦截器里弹出（比如这位老师在该比赛里带着队伍）
   } finally {
     judgeSaving.value = false
+  }
+}
+
+// 锁定后两页都只读（原因文案在 judgeReason 里）
+const setupLocked = computed(() => !!judgeReason.value)
+
+// ---------- 评分指标 ----------
+const criteria = ref([])
+const criteriaSaving = ref(false)
+// 各项满分之和；后端不要求等于 100
+const criteriaTotal = computed(() =>
+  criteria.value.reduce((sum, c) => sum + (Number(c.score_max) || 0), 0),
+)
+
+// 某一项满分占总分的比例，画成卡片顶部的一条蓝色进度条
+function criteriaShare(c) {
+  if (!criteriaTotal.value) return '0%'
+  return `${Math.min(100, ((Number(c.score_max) || 0) / criteriaTotal.value) * 100).toFixed(1)}%`
+}
+
+function addCriterion() {
+  criteria.value.push({ id: null, criterion_name: '', criterion_desc: '', score_max: 10 })
+}
+
+function moveCriterion(index, step) {
+  const target = index + step
+  if (target < 0 || target >= criteria.value.length) return
+  const list = criteria.value
+  ;[list[index], list[target]] = [list[target], list[index]]
+}
+
+async function handleCriteriaSave() {
+  if (!criteria.value.length) {
+    ElMessage.warning('至少保留一项评分指标')
+    return
+  }
+  if (criteria.value.some((c) => !c.criterion_name.trim())) {
+    ElMessage.warning('请填写每项指标的名称')
+    return
+  }
+  criteriaSaving.value = true
+  try {
+    const data = await setCompetitionCriteria(
+      judgeComp.value.id,
+      criteria.value.map((c) => ({
+        id: c.id,
+        criterion_name: c.criterion_name.trim(),
+        criterion_desc: c.criterion_desc?.trim() || null,
+        score_max: c.score_max,
+      })),
+    )
+    criteria.value = data.items
+    judgeVisible.value = false
+    ElMessage.success(`「${judgeComp.value.comp_name}」的评分指标已更新，共 ${data.items.length} 项，总分 ${data.total_max} 分`)
+  } catch {
+    // 错误提示已在拦截器里弹出
+  } finally {
+    criteriaSaving.value = false
   }
 }
 
@@ -441,9 +508,9 @@ onMounted(fetchList)
         <el-table-column label="创建时间" width="170">
           <template #default="{ row }">{{ row.create_time?.replace('T', ' ').slice(0, 19) }}</template>
         </el-table-column>
-        <el-table-column label="评委" width="110" align="center">
+        <el-table-column label="评审设置" width="110" align="center">
           <template #default="{ row }">
-            <el-button link type="primary" @click="openJudges(row)">指定评委</el-button>
+            <el-button link type="primary" @click="openJudges(row)">评委 / 指标</el-button>
           </template>
         </el-table-column>
         <el-table-column label="操作" width="90" align="center">
@@ -458,66 +525,232 @@ onMounted(fetchList)
     </el-card>
   </div>
 
-  <!-- 指定评委：从教师里选；该比赛队伍的指导老师不能当评委；评审开始后锁定 -->
-  <el-dialog v-model="judgeVisible" :title="`指定评委：${judgeComp.comp_name ?? ''}`" width="560px">
-    <div v-loading="judgeLoading" class="judge-body">
-      <el-alert
-        v-if="judgeReason"
-        class="edit-alert"
-        type="warning"
-        :closable="false"
-        show-icon
-        :title="judgeReason"
-      />
-      <p v-else class="judge-tip">
-        只能从教师里选。已经是该比赛队伍指导老师（或收到邀请还没答复）的老师不能当评委；反过来，评委也不能再带该比赛的队伍。评审开始后名单锁定
-      </p>
-      <el-select
-        v-if="!judgeReason"
-        v-model="judgeSearch"
-        class="judge-search"
-        filterable
-        remote
-        clearable
-        :remote-method="searchJudgeTeachers"
-        :loading="judgeSearching"
-        placeholder="输入工号或姓名搜索教师，选中即加入名单"
-      >
-        <el-option
-          v-for="u in judgeTeacherOptions"
-          :key="u.id"
-          :label="`${u.real_name}（${u.username}）`"
-          :value="u.id"
-          :disabled="judgeIds.includes(u.id)"
-        >
-          <div class="comp-option">
-            <span>{{ u.real_name }}（{{ u.username }}）{{ judgeIds.includes(u.id) ? '已在名单中' : '' }}</span>
-            <span class="opt-meta">{{ u.academy || '' }}</span>
+  <!-- 评审设置：左切换右内容；评委名单和评分指标共用同一个锁定条件 -->
+  <el-dialog v-model="judgeVisible" class="setup-dialog" width="860px" :show-close="false" align-center>
+    <template #header>
+      <div class="setup-head">
+        <span class="setup-badge"><el-icon :size="22"><Finished /></el-icon></span>
+        <div class="setup-head-text">
+          <div class="setup-title">
+            评审设置
+            <span class="setup-comp">{{ judgeComp.comp_name }}</span>
+            <el-tag :type="PHASE[judgeComp.phase]?.type || 'info'" size="small" effect="light">
+              {{ judgeComp.phase }}
+            </el-tag>
           </div>
-        </el-option>
-      </el-select>
-      <div class="judge-list">
-        <div v-for="id in judgeIds" :key="id" class="judge-row">
-          <span class="judge-name">{{ personName(id) }}</span>
-          <span class="judge-meta">{{ judgePeople[id]?.academy || '' }}</span>
-          <el-button
-            v-if="!judgeReason"
-            link
-            type="danger"
-            size="small"
-            @click="judgeIds = judgeIds.filter((x) => x !== id)"
-          >
-            移除
-          </el-button>
+          <p class="setup-sub">这场比赛由谁来评、按什么标准评</p>
         </div>
-        <p v-if="!judgeLoading && !judgeIds.length" class="judge-empty">
-          {{ judgeReason ? '这场比赛还没有指定评委' : '还没有指定评委，在上方搜索教师加入名单' }}
+        <button class="setup-close" type="button" aria-label="关闭" @click="judgeVisible = false">
+          <el-icon :size="16"><Close /></el-icon>
+        </button>
+      </div>
+    </template>
+
+    <div v-loading="judgeLoading" class="setup">
+      <div class="setup-switch">
+        <button
+          type="button"
+          class="switch-item"
+          :class="{ 'switch-item--on': setupTab === 'judges' }"
+          @click="setupTab = 'judges'"
+        >
+          <el-icon><UserFilled /></el-icon>
+          评委名单
+          <span class="switch-count">{{ judgeIds.length }}</span>
+        </button>
+        <button
+          type="button"
+          class="switch-item"
+          :class="{ 'switch-item--on': setupTab === 'criteria' }"
+          @click="setupTab = 'criteria'"
+        >
+          <el-icon><Medal /></el-icon>
+          评分指标
+          <span class="switch-count">{{ criteria.length }}</span>
+        </button>
+      </div>
+
+      <!-- 锁定原因：评委名单和评分指标是同一个条件 -->
+      <div v-if="judgeReason" class="lock-bar">
+        <el-icon :size="15"><Lock /></el-icon>
+        <span>{{ judgeReason }}</span>
+      </div>
+
+      <!-- 第一页：评委名单 -->
+      <div v-show="setupTab === 'judges'" class="pane">
+        <div class="pane-bar">
+          <el-select
+            v-if="!setupLocked"
+            v-model="judgeSearch"
+            class="judge-search"
+            filterable
+            remote
+            clearable
+            :remote-method="searchJudgeTeachers"
+            :loading="judgeSearching"
+            placeholder="输入工号或姓名搜索教师，选中即加入名单"
+          >
+            <el-option
+              v-for="u in judgeTeacherOptions"
+              :key="u.id"
+              :label="`${u.real_name}（${u.username}）`"
+              :value="u.id"
+              :disabled="judgeIds.includes(u.id)"
+            >
+              <div class="comp-option">
+                <span>{{ u.real_name }}（{{ u.username }}）{{ judgeIds.includes(u.id) ? '已在名单中' : '' }}</span>
+                <span class="opt-meta">{{ u.academy || '' }}</span>
+              </div>
+            </el-option>
+          </el-select>
+          <span v-else class="pane-bar-label">当前评委</span>
+          <span class="pane-count">
+            共 <b>{{ judgeIds.length }}</b> 位评委
+          </span>
+        </div>
+        <p class="pane-tip">
+          只能从教师里选。已经是该比赛队伍指导老师（或收到邀请还没答复）的老师不能当评委；反过来，评委也不能再带该比赛的队伍。是评委就要评这场比赛的全部队伍
         </p>
+        <div class="judge-list">
+          <div v-for="id in judgeIds" :key="id" class="judge-row">
+            <span class="judge-avatar">{{ (judgePeople[id]?.real_name || '评').charAt(0) }}</span>
+            <div class="judge-info">
+              <span class="judge-name">{{ judgePeople[id]?.real_name || personName(id) }}</span>
+              <span class="judge-meta">
+                {{ judgePeople[id]?.username || '' }}
+                <template v-if="judgePeople[id]?.academy"> · {{ judgePeople[id].academy }}</template>
+              </span>
+            </div>
+            <el-button
+              v-if="!setupLocked"
+              link
+              type="danger"
+              size="small"
+              @click="judgeIds = judgeIds.filter((x) => x !== id)"
+            >
+              移除
+            </el-button>
+          </div>
+          <div v-if="!judgeLoading && !judgeIds.length" class="pane-empty">
+            <span class="empty-icon"><el-icon :size="22"><UserFilled /></el-icon></span>
+            <p>{{ setupLocked ? '这场比赛没有指定评委' : '还没有评委，在上方搜索教师加入名单' }}</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- 第二页：评分指标 -->
+      <div v-show="setupTab === 'criteria'" class="pane">
+        <p class="pane-tip">
+          评委按这些指标逐项打分，各项分数加起来就是这位评委给的总分。用箭头调整顺序，顺序就是打分页的显示顺序
+        </p>
+        <div class="crit-list">
+          <div v-for="(c, i) in criteria" :key="c.id ?? `new-${i}`" class="crit-card">
+            <div class="crit-rail"><div class="crit-bar" :style="{ width: criteriaShare(c) }" /></div>
+            <div class="crit-line">
+              <span class="crit-index">{{ i + 1 }}</span>
+              <el-input
+                v-model="c.criterion_name"
+                class="crit-name"
+                maxlength="50"
+                placeholder="指标名称，如：创新性"
+                :disabled="setupLocked"
+              />
+              <div class="crit-score">
+                <span class="crit-label">满分</span>
+                <el-input-number
+                  v-model="c.score_max"
+                  class="crit-max"
+                  :min="0.5"
+                  :max="1000"
+                  :precision="2"
+                  :step="1"
+                  controls-position="right"
+                  :disabled="setupLocked"
+                />
+                <span class="crit-label">分</span>
+              </div>
+              <div v-if="!setupLocked" class="crit-actions">
+                <el-button
+                  class="icon-btn"
+                  text
+                  circle
+                  :icon="Top"
+                  :disabled="i === 0"
+                  aria-label="上移"
+                  @click="moveCriterion(i, -1)"
+                />
+                <el-button
+                  class="icon-btn"
+                  text
+                  circle
+                  :icon="Bottom"
+                  :disabled="i === criteria.length - 1"
+                  aria-label="下移"
+                  @click="moveCriterion(i, 1)"
+                />
+                <el-button
+                  class="icon-btn icon-btn--danger"
+                  text
+                  circle
+                  :icon="Close"
+                  aria-label="删除"
+                  @click="criteria.splice(i, 1)"
+                />
+              </div>
+            </div>
+            <el-input
+              v-model="c.criterion_desc"
+              class="crit-desc"
+              maxlength="200"
+              placeholder="补充说明（选填）：这一项具体看什么"
+              :disabled="setupLocked"
+            />
+          </div>
+        </div>
+        <button v-if="!setupLocked" type="button" class="crit-add" @click="addCriterion">
+          <el-icon :size="15"><Plus /></el-icon>
+          添加指标
+        </button>
+        <div class="crit-summary">
+          <div class="summary-score">
+            <span class="summary-num">{{ criteriaTotal }}</span>
+            <span class="summary-unit">分</span>
+          </div>
+          <div class="summary-text">
+            <div class="summary-title">总分上限</div>
+            <div class="summary-sub">共 {{ criteria.length }} 项 · 各项满分之和，不要求等于 100</div>
+          </div>
+        </div>
       </div>
     </div>
+
     <template #footer>
-      <el-button @click="judgeVisible = false">{{ judgeReason ? '关闭' : '取消' }}</el-button>
-      <el-button v-if="!judgeReason" type="primary" :loading="judgeSaving" @click="handleJudgeSave">保存名单</el-button>
+      <div class="setup-footer">
+        <span class="footer-note">{{ setupLocked ? '' : '有评委打分之后，这两项设置会一起锁定' }}</span>
+        <div class="footer-btns">
+          <el-button round @click="judgeVisible = false">{{ setupLocked ? '关闭' : '取消' }}</el-button>
+          <el-button
+            v-if="!setupLocked && setupTab === 'judges'"
+            class="footer-primary"
+            type="primary"
+            round
+            :loading="judgeSaving"
+            @click="handleJudgeSave"
+          >
+            保存评委名单
+          </el-button>
+          <el-button
+            v-if="!setupLocked && setupTab === 'criteria'"
+            class="footer-primary"
+            type="primary"
+            round
+            :loading="criteriaSaving"
+            @click="handleCriteriaSave"
+          >
+            保存评分指标
+          </el-button>
+        </div>
+      </div>
     </template>
   </el-dialog>
 
@@ -665,51 +898,479 @@ onMounted(fetchList)
   grid-column: span 2;
 }
 
-.judge-tip {
-  margin: 0 0 12px;
-  font-size: 13px;
-  line-height: 1.6;
+:global(.setup-dialog) {
+  overflow: hidden;
+  border-radius: 20px;
+}
+
+:global(.setup-dialog .el-dialog__header) {
+  padding: 22px 26px 0;
+  margin-right: 0;
+  border-bottom: none;
+}
+
+:global(.setup-dialog .el-dialog__body) {
+  padding: 6px 26px 20px;
+}
+
+:global(.setup-dialog .el-dialog__footer) {
+  padding: 14px 26px 20px;
+  border-top: 1px solid #f1f3f9;
+}
+
+/* ---------- 弹窗头：圆形徽标 + 标题 + 关闭按钮 ---------- */
+.setup-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.setup-badge {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  color: #fff;
+  background: linear-gradient(135deg, #1d4ed8, #4f46e5);
+  box-shadow: 0 8px 18px rgba(29, 78, 216, 0.28);
+  flex-shrink: 0;
+}
+
+.setup-head-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.setup-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 18px;
+  font-weight: 700;
+  color: #1f2937;
+}
+
+.setup-comp {
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 500;
+  color: #3730a3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.setup-sub {
+  margin: 3px 0 0;
+  font-size: 12px;
   color: #9ca3af;
 }
 
+.setup-close {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 50%;
+  color: #9ca3af;
+  background: #f3f4f6;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.setup-close:hover {
+  color: #1d4ed8;
+  background: #eef2ff;
+}
+
+/* ---------- 分段切换 ---------- */
+.setup-switch {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 14px;
+  background: #f3f4f6;
+  border-radius: 12px;
+}
+
+.switch-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 16px;
+  border: none;
+  border-radius: 9px;
+  font-size: 14px;
+  color: #6b7280;
+  background: transparent;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.switch-item:hover {
+  color: #1d4ed8;
+}
+
+.switch-item--on {
+  font-weight: 600;
+  color: #1d4ed8;
+  background: #fff;
+  box-shadow: 0 2px 8px rgba(23, 37, 90, 0.1);
+}
+
+.switch-count {
+  padding: 0 7px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  color: #6b7280;
+  background: #e5e7eb;
+  border-radius: 9px;
+}
+
+.switch-item--on .switch-count {
+  color: #fff;
+  background: linear-gradient(135deg, #1d4ed8, #4f46e5);
+}
+
+/* ---------- 锁定提示条 ---------- */
+.lock-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  font-size: 13px;
+  color: #b45309;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 10px;
+}
+
+/* ---------- 两页共用的容器 ---------- */
+.pane {
+  min-height: 260px;
+}
+
+.pane-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.pane-bar-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.pane-count {
+  margin-left: auto;
+  font-size: 13px;
+  color: #6b7280;
+  white-space: nowrap;
+}
+
+.pane-count b {
+  font-size: 16px;
+  color: #1d4ed8;
+}
+
+.pane-tip {
+  margin: 10px 0 14px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: #9ca3af;
+}
+
+.pane-empty {
+  padding: 34px 0 22px;
+  text-align: center;
+}
+
+.empty-icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin: 0 auto 10px;
+  color: #c7cdf5;
+  background: #eef2ff;
+  border-radius: 50%;
+}
+
+.pane-empty p {
+  margin: 0;
+  font-size: 13px;
+  color: #9ca3af;
+}
+
+/* ---------- 评委名单 ---------- */
 .judge-search {
-  width: 100%;
+  flex: 1;
 }
 
 .judge-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin-top: 14px;
-  min-height: 48px;
+  max-height: 340px;
+  overflow-y: auto;
 }
 
 .judge-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
+  gap: 12px;
+  padding: 10px 14px;
   background: #f8fafc;
-  border-radius: 8px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  transition: all 0.2s;
+}
+
+.judge-row:hover {
+  border-color: #dbe0fe;
+  background: #f5f7ff;
+}
+
+.judge-avatar {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #1d4ed8;
+  background: #eef2ff;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.judge-info {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.35;
 }
 
 .judge-name {
   font-size: 14px;
+  font-weight: 600;
   color: #1f2937;
 }
 
 .judge-meta {
+  overflow: hidden;
+  font-size: 12px;
+  color: #9ca3af;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- 评分指标 ---------- */
+.crit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 340px;
+  overflow-y: auto;
+}
+
+.crit-card {
+  position: relative;
+  padding: 14px 14px 12px 16px;
+  overflow: hidden;
+  background: #fff;
+  border: 1px solid #eef0f6;
+  border-radius: 14px;
+  box-shadow: 0 4px 14px rgba(23, 37, 90, 0.05);
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.crit-card:hover {
+  border-color: #dbe0fe;
+  box-shadow: 0 8px 20px rgba(23, 37, 90, 0.09);
+}
+
+/* 卡片顶部的蓝色细条：这一项满分占总分的比例 */
+.crit-rail {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 3px;
+  background: #f3f4f6;
+}
+
+.crit-bar {
+  height: 100%;
+  background: linear-gradient(90deg, #1d4ed8, #4f46e5);
+  transition: width 0.3s;
+}
+
+.crit-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.crit-index {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1d4ed8;
+  background: #eef2ff;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+
+.crit-name {
   flex: 1;
+}
+
+.crit-score {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.crit-label {
+  font-size: 12px;
+  color: #9ca3af;
+}
+
+.crit-max {
+  width: 110px;
+}
+
+.crit-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.icon-btn {
+  color: #9ca3af;
+}
+
+.icon-btn:hover {
+  color: #1d4ed8;
+  background: #eef2ff;
+}
+
+.icon-btn--danger:hover {
+  color: #ef4444;
+  background: #fef2f2;
+}
+
+.crit-desc {
+  margin-top: 8px;
+}
+
+.crit-desc :deep(.el-input__wrapper) {
+  background: #f8fafc;
+  box-shadow: none;
+}
+
+.crit-desc :deep(.el-input__wrapper.is-focus) {
+  background: #fff;
+  box-shadow: 0 0 0 1px #1d4ed8 inset;
+}
+
+.crit-add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 10px;
+  margin-top: 10px;
+  font-size: 13px;
+  color: #1d4ed8;
+  background: #f8faff;
+  border: 1px dashed #c7cdf5;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.crit-add:hover {
+  background: #eef2ff;
+  border-color: #1d4ed8;
+}
+
+.crit-summary {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 18px;
+  margin-top: 12px;
+  background: linear-gradient(135deg, #eef2ff, #f5f7ff);
+  border-radius: 14px;
+}
+
+.summary-score {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  padding-right: 16px;
+  border-right: 1px solid #dbe0fe;
+}
+
+.summary-num {
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1;
+  color: #1d4ed8;
+}
+
+.summary-unit {
+  font-size: 13px;
+  color: #3730a3;
+}
+
+.summary-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.summary-sub {
+  margin-top: 2px;
+  font-size: 12px;
+  color: #6b7280;
+}
+
+/* ---------- 底部按钮 ---------- */
+.setup-footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.footer-note {
   font-size: 12px;
   color: #c0c4cc;
 }
 
-.judge-empty {
-  margin: 0;
-  padding: 16px 0;
-  text-align: center;
-  font-size: 13px;
-  color: #c0c4cc;
+.footer-btns {
+  display: flex;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.footer-btns .footer-primary {
+  padding: 0 26px;
+  border: none;
+  background: linear-gradient(135deg, #1d4ed8, #4f46e5);
 }
 
 .edit-alert {

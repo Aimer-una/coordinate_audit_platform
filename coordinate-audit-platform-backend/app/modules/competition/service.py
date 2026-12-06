@@ -30,6 +30,10 @@ async def create_competition(db: AsyncSession, req: CompetitionCreateRequest, ad
         create_user_id=admin_id,
     )
     competition = await repository.add(db, competition)
+    # 延迟导入：review_criterion.service 会用到本模块的 repository
+    from app.modules.review_criterion import service as criterion_service
+
+    await criterion_service.add_default(db, competition.id)
     return CompetitionItem.model_validate(competition)
 
 

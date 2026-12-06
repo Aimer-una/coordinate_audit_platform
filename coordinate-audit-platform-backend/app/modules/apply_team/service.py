@@ -712,21 +712,19 @@ async def submit_application(
     return await get_application(db, user, team.comp_id)
 
 
-async def download_attachment_by_id(db: AsyncSession, user: SysUser, team_id: int, attachment_id: int) -> Response:
-    """下载队伍的一份附件（队长/队友/指导老师都可下载）"""
-    team = await repository.get_by_id(db, team_id)
-    if team is None or team.is_deleted == 1:
-        raise NotFoundError("队伍不存在")
-    if user.role != "admin":
-        role = await team_member_repository.get_role(db, team_id, user.id)
-        if role is None:
-            raise ForbiddenError("你不在这个队伍中")
-    att = await attachment_repository.get_by_id(db, attachment_id)
-    if att is None:
-        raise NotFoundError("附件不存在")
-    version = await version_repository.get_by_id(db, att.version_id)
-    if version is None or version.team_id != team.id:
-        raise NotFoundError("附件不存在")
+async def _ensure_can_read_application(db: AsyncSession, user: SysUser, team: ApplyTeam) -> None:
+    """谁能看这支队伍的申报材料：队伍成员、管理员、这场比赛的评委（评委打分要看材料）"""
+    if user.role == "admin":
+        return
+    if await team_member_repository.get_role(db, team.id, user.id) is not None:
+        return
+    if team.comp_id and user.id in await judge_repository.judge_user_ids(db, team.comp_id):
+        return
+    raise ForbiddenError("你没有权限查看这支队伍的申报材料")
+
+
+async def _file_response(att: Attachment) -> Response:
+    """从对象存储取出附件，按原文件名返回"""
     data = await run_in_threadpool(storage.get_object_bytes, att.file_path)
     content_type = next(
         (ct for label, ct in ALLOWED_EXTS.values() if label == att.file_type),
@@ -734,6 +732,31 @@ async def download_attachment_by_id(db: AsyncSession, user: SysUser, team_id: in
     )
     headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(att.file_name)}"}
     return Response(content=data, media_type=content_type, headers=headers)
+
+
+async def download_shenbao(db: AsyncSession, user: SysUser, team_id: int) -> Response:
+    """下载队伍当前的申报书"""
+    team = await repository.get_by_id(db, team_id)
+    if team is None or team.is_deleted == 1:
+        raise NotFoundError("队伍不存在")
+    await _ensure_can_read_application(db, user, team)
+    att = await attachment_repository.get_current_shenbao(db, team.id)
+    if att is None:
+        raise NotFoundError("申报书不存在")
+    return await _file_response(att)
+
+
+async def download_zuozheng(db: AsyncSession, user: SysUser, team_id: int, attachment_id: int) -> Response:
+    """下载队伍当前的一份佐证材料"""
+    team = await repository.get_by_id(db, team_id)
+    if team is None or team.is_deleted == 1:
+        raise NotFoundError("队伍不存在")
+    await _ensure_can_read_application(db, user, team)
+    att = await attachment_repository.get_by_id(db, attachment_id)
+    current_ids = {a.id for a in await attachment_repository.list_current_zuozheng(db, team.id)}
+    if att is None or att.id not in current_ids:
+        raise NotFoundError("佐证材料不存在")
+    return await _file_response(att)
 
 
 async def _teacher_team_item(db: AsyncSession, team: ApplyTeam) -> TeacherTeamItem:
