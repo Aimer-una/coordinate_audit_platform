@@ -29,6 +29,15 @@ class RosterCreateRequest(BaseModel):
     real_name: str = Field(max_length=30)
     academy: str | None = Field(description="学院，注册时带到账号里")
 
+    @field_validator("user_no", "real_name")
+    @classmethod
+    def check_not_blank(cls, v: str) -> str:
+        # 去掉首尾空格再判空：只输入空格的学号/姓名不算填了
+        v = v.strip()
+        if not v:
+            raise ValueError("学号/工号和姓名不能为空或只有空格")
+        return v
+
     @field_validator("academy")
     @classmethod
     def check_academy(cls, v: str | None) -> str | None:
@@ -37,6 +46,10 @@ class RosterCreateRequest(BaseModel):
         if v not in ACADEMIES:
             raise ValueError(f"学院必须是以下之一：{'、'.join(ACADEMIES)}")
         return v
+
+
+class RosterUpdateRequest(RosterCreateRequest):
+    """管理员修改名单成员的请求体（填错学号/姓名/类型/学院时用），字段和新增一样"""
 
 
 class RosterItem(BaseModel):

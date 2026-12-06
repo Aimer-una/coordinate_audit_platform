@@ -66,3 +66,13 @@ async def mark_activated(db: AsyncSession, member: SysRoster) -> None:
     member.activate_code = None
     member.activate_expire_time = None
     await db.commit()
+
+
+async def delete(db: AsyncSession, member: SysRoster) -> None:
+    """从名单里删掉一个成员（直接删这一行）。
+
+    只允许删还没激活的：学号上有唯一索引，如果只标记 is_deleted，
+    以后再把同一个学号加进来会撞唯一索引。
+    """
+    await db.delete(member)
+    await db.commit()

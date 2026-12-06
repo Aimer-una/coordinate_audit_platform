@@ -11,6 +11,7 @@ from app.modules.sys_roster.schemas import (
     RosterCreateRequest,
     RosterItem,
     RosterPageResponse,
+    RosterUpdateRequest,
 )
 
 # 名单管理全部是管理员操作，每个接口都挂了 require_admin
@@ -40,6 +41,18 @@ async def list_roster(
 async def add_member(req: RosterCreateRequest, db: DB, _admin: AdminUser):
     """添加学生/教师到校内名单（注册时按名单核对学号和姓名）"""
     return await service.add_member(db, req)
+
+
+@router.put("/{member_id}", response_model=RosterItem)
+async def update_member(member_id: int, req: RosterUpdateRequest, db: DB, _admin: AdminUser):
+    """修改名单成员（填错学号/姓名/类型/学院时用）；已注册激活的不能改"""
+    return await service.update_member(db, member_id, req)
+
+
+@router.delete("/{member_id}", status_code=204)
+async def delete_member(member_id: int, db: DB, _admin: AdminUser):
+    """从名单里删除一个成员；已注册激活的不能删"""
+    await service.delete_member(db, member_id)
 
 
 @router.post("/{member_id}/activate-code", response_model=ActivateCodeResponse)

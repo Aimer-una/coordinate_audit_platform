@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import security
 from app.core.config import settings
-from app.core.exceptions import ConflictError, NotFoundError
+from app.core.exceptions import BadRequestError, ConflictError, NotFoundError
 from app.modules.sys_roster import repository
 from app.modules.sys_roster.models import SysRoster
 from app.modules.sys_roster.schemas import (
@@ -14,6 +14,7 @@ from app.modules.sys_roster.schemas import (
     RosterCreateRequest,
     RosterItem,
     RosterPageResponse,
+    RosterUpdateRequest,
 )
 
 logger = logging.getLogger(__name__)
@@ -91,3 +92,39 @@ def _to_item(member: SysRoster) -> RosterItem:
         activate_expire_time=member.activate_expire_time,
         create_time=member.create_time,
     )
+
+
+def _ensure_not_activated(member: SysRoster, action: str) -> None:
+    """已激活的成员：账号已经按名单建好了，名单再改也不会同步到账号，所以不允许动"""
+    if member.is_activated == 1:
+        raise ConflictError(f"该成员已注册账号，名单不能再{action}（修改名单不会影响已注册的账号）")
+
+
+async def update_member(db: AsyncSession, member_id: int, req: RosterUpdateRequest) -> RosterItem:
+    """修改名单成员：管理员录入时填错了学号/姓名/类型/学院，在这里改正"""
+    member = await repository.get_by_id(db, member_id)
+    if member is None or member.is_deleted == 1:
+        raise NotFoundError("名单记录不存在")
+    _ensure_not_activated(member, "修改")
+    # 学号改成了别人的：唯一索引会报错，这里提前查一下给出友好提示
+    other = await repository.get_by_user_no(db, req.user_no)
+    if other is not None and other.id != member.id:
+        raise ConflictError(f"学号/工号 {req.user_no} 已在名单中")
+    member.user_no = req.user_no
+    member.user_type = req.user_type
+    member.real_name = req.real_name
+    member.academy = req.academy
+    await db.commit()
+    await db.refresh(member)
+    logger.info("管理员修改了名单成员 %s（%s）", member.real_name, member.user_no)
+    return _to_item(member)
+
+
+async def delete_member(db: AsyncSession, member_id: int) -> None:
+    """从名单里删掉一个成员（还没激活的才能删）"""
+    member = await repository.get_by_id(db, member_id)
+    if member is None or member.is_deleted == 1:
+        raise NotFoundError("名单记录不存在")
+    _ensure_not_activated(member, "删除")
+    await repository.delete(db, member)
+    logger.info("管理员从名单删除了成员 %s（%s）", member.real_name, member.user_no)
