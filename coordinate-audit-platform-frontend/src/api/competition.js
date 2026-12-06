@@ -3,5 +3,18 @@ import request from './request'
 /** 管理员创建比赛项目 */
 export const createCompetition = (data) => request.post('/competitions', data)
 
+/** 管理员修改比赛项目：草稿全可改；已发布只传四个时间 */
+export const updateCompetition = (id, data) => request.put(`/competitions/${id}`, data)
+
+/** 某场比赛的评委名单 */
+export const listCompetitionJudges = (compId) => request.get(`/competitions/${compId}/judges`)
+
+/** 设置某场比赛的评委：judge_ids 是完整名单 */
+export const setCompetitionJudges = (compId, judgeIds) =>
+  request.put(`/competitions/${compId}/judges`, { judge_ids: judgeIds })
+
+/** 我当评委的比赛（老师端「我的评审」） */
+export const listJudgingCompetitions = () => request.get('/competitions/judging')
+
 /** 比赛列表：管理员返回全部，学生只返回申报期内的开放比赛 */
 export const listCompetitions = () => request.get('/competitions')

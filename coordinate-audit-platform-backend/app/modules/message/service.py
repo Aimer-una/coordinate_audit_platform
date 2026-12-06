@@ -81,6 +81,8 @@ async def invite_members(
     if team.comp_id:
         comp = await competition_repository.get_by_id(db, team.comp_id)
         if comp is not None:
+            # 该比赛的评委不能被邀请为指导老师（不在这里拦的话，对方点同意时才报错）
+            await team_service.check_teachers_not_judges(db, team.comp_id, teacher_ids)
             limits = (
                 ("member", len(member_ids), comp.max_members, "队友"),
                 ("teacher", len(teacher_ids), comp.max_teachers, "指导老师"),

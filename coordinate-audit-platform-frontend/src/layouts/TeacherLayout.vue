@@ -42,6 +42,9 @@ function handleLogout() {
           <router-link to="/teacher/review" class="nav-item" active-class="nav-item--active">
             申报审核
           </router-link>
+          <router-link to="/teacher/judging" class="nav-item" active-class="nav-item--active">
+            我的评审
+          </router-link>
           <router-link to="/teacher/messages" class="nav-item" active-class="nav-item--active">
             <el-badge :value="unreadCount" :max="99" :hidden="unreadCount === 0">消息</el-badge>
           </router-link>

@@ -7,6 +7,7 @@ from app.core.config import settings
 from app.core.db import SessionLocal
 from app.core.exceptions import BadRequestError, ConflictError, ForbiddenError, TooManyRequestsError, UnauthorizedError
 from app.core.security import create_access_token, generate_numeric_code, hash_secret, verify_secret
+from app.modules.competition_judge import repository as judge_repository
 from app.modules.sys_email_code import repository as email_code_repository
 from app.modules.sys_roster import repository as roster_repository
 from app.modules.sys_user import repository
@@ -77,11 +78,18 @@ async def register(db: AsyncSession, req: RegisterRequest) -> UserInfo:
 
 
 async def search_users(
-    db: AsyncSession, role: str, keyword: str, current_user: SysUser
+    db: AsyncSession, role: str, keyword: str, current_user: SysUser, comp_id: int | None = None
 ) -> list[UserInfo]:
-    """按角色 + 关键字搜索用户（组队时拉队友/指导老师用），排除当前登录用户自己"""
+    """按角色 + 关键字搜索用户（组队时拉队友/指导老师用），排除当前登录用户自己。
+
+    搜老师时可以带 comp_id：结果里该比赛的评委 is_judge=True，前端据此置灰。
+    """
     users = await repository.search_by_role(db, role, keyword.strip(), current_user.id)
-    return [UserInfo.model_validate(u) for u in users]
+    items = [UserInfo.model_validate(u) for u in users]
+    judge_ids = await judge_repository.judge_user_ids(db, comp_id) if role == "teacher" and comp_id else set()
+    for item in items:
+        item.is_judge = item.id in judge_ids
+    return items
 
 
 # 学号与邮箱不匹配 / 验证码有问题时统一返回的模糊提示，不向外界暴露具体原因

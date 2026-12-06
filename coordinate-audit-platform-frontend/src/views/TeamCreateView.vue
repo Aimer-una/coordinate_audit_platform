@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { createTeam } from '@/api/team'
@@ -28,6 +28,14 @@ const selectedComp = computed(() =>
   competitions.value.find((c) => c.id === form.comp_id) || null,
 )
 
+// 换了比赛后，上次搜出来的老师带着旧比赛的评委标记，清空重搜
+watch(
+  () => form.comp_id,
+  () => {
+    teacherOptions.value = []
+  },
+)
+
 // ---------- 队友 / 指导老师远程搜索 ----------
 const studentOptions = ref([])
 const teacherOptions = ref([])
@@ -50,7 +58,7 @@ async function searchTeachers(keyword) {
   if (!keyword) return
   teacherSearching.value = true
   try {
-    teacherOptions.value = await searchUsers({ role: 'teacher', keyword })
+    teacherOptions.value = await searchUsers({ role: 'teacher', keyword, comp_id: form.comp_id })
   } catch {
     // 错误提示已在拦截器里弹出
   } finally {
@@ -186,10 +194,13 @@ onMounted(async () => {
             :key="u.id"
             :label="`${u.real_name}（${u.username}）`"
             :value="u.id"
+            :disabled="u.is_judge"
           >
             <div class="comp-option">
               <span>{{ u.real_name }}（{{ u.username }}）</span>
-              <span class="opt-meta">{{ u.academy || '' }}</span>
+              <span class="opt-meta">
+                {{ u.is_judge ? '该比赛评委，不能担任指导老师' : u.academy || '' }}
+              </span>
             </div>
           </el-option>
         </el-select>

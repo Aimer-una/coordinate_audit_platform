@@ -17,6 +17,15 @@ async def add(db: AsyncSession, competition: Competition) -> Competition:
     return competition
 
 
+async def update(db: AsyncSession, competition: Competition, changes: dict) -> Competition:
+    """按字典修改比赛字段并提交"""
+    for field, value in changes.items():
+        setattr(competition, field, value)
+    await db.commit()
+    await db.refresh(competition)
+    return competition
+
+
 async def list_all(db: AsyncSession) -> list[Competition]:
     """管理员视角：全部未删除的比赛项目"""
     result = await db.execute(

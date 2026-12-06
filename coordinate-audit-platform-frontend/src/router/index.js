@@ -110,6 +110,12 @@ const router = createRouter({
           meta: { title: '我的消息', requiresAuth: true, roles: ['teacher'] },
         },
         {
+          path: 'judging',
+          name: 'teacherJudging',
+          component: () => import('@/views/JudgeCompetitionsView.vue'),
+          meta: { title: '我的评审', requiresAuth: true, roles: ['teacher'] },
+        },
+        {
           path: 'review/:teamId',
           name: 'teacherReviewDetail',
           component: () => import('@/views/TeacherReviewDetailView.vue'),

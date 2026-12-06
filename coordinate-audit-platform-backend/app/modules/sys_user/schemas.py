@@ -22,6 +22,8 @@ class UserInfo(BaseModel):
     academy: str | None = None
     grade_year: str | None = None
     class_name: str | None = None
+    # 搜索老师并传了 comp_id 时才有意义：这位老师是不是该比赛的评委（学生选指导老师时要置灰）
+    is_judge: bool = False
 
 
 class LoginResponse(BaseModel):

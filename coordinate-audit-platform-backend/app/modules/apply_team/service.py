@@ -40,6 +40,7 @@ from app.modules.apply_team.schemas import (
 from app.modules.attachment import repository as attachment_repository
 from app.modules.attachment.models import Attachment
 from app.modules.competition import repository as competition_repository
+from app.modules.competition_judge import repository as judge_repository
 from app.modules.sys_user import repository as user_repository
 from app.modules.sys_user.models import SysUser
 from app.modules.team_member import repository as team_member_repository
@@ -71,6 +72,7 @@ async def check_team_fits_competition(
         raise BadRequestError(f"该比赛每队最多 {competition.max_members} 名队友")
     if len(teacher_ids) > competition.max_teachers:
         raise BadRequestError(f"该比赛最多 {competition.max_teachers} 名指导老师")
+    await check_teachers_not_judges(db, comp_id, teacher_ids)
     # 同一比赛每人只能报一支队伍（队长和队友都算）
     applied_ids = await repository.get_student_user_ids_by_comp(db, comp_id)
     if exclude_team_id is not None:
@@ -81,6 +83,20 @@ async def check_team_fits_competition(
         conflicted = await user_repository.get_by_ids(db, list(conflict_ids))
         names = "、".join(f"{u.real_name}（{u.username}）" for u in conflicted)
         raise BadRequestError(f"{names} 已报名过该比赛，同一比赛每人只能有一支队伍")
+
+
+async def check_teachers_not_judges(db: AsyncSession, comp_id: int, teacher_ids: list[int]) -> None:
+    """该比赛的评委不能再担任该比赛的队伍的指导老师。
+
+    创建队伍、绑定/更换比赛、同意邀请走 check_team_fits_competition，队长发邀请单独调这个函数。
+    """
+    if not teacher_ids:
+        return
+    hit = set(teacher_ids) & await judge_repository.judge_user_ids(db, comp_id)
+    if hit:
+        conflicted = await user_repository.get_by_ids(db, list(hit))
+        names = "、".join(f"{u.real_name}（{u.username}）" for u in conflicted)
+        raise BadRequestError(f"{names} 是该比赛的评委，不能再担任该比赛的指导老师")
 
 
 async def create_team(db: AsyncSession, user: SysUser, req: TeamCreateRequest) -> TeamCreateResponse:
@@ -311,6 +327,13 @@ async def set_team_competition(
     ]
     teacher_ids = [m.user_id for m in member_rows if m.member_role == "teacher"]
     await check_team_fits_competition(db, comp_id, student_ids, teacher_ids)
+    # 还没答复邀请的老师也要查：不然等对方点同意时才发现他是这个比赛的评委
+    pending_teachers = [
+        m.receiver_user_id
+        for m in await message_repository.list_by_team(db, team_id)
+        if m.msg_type == "team_invite" and m.invite_role == "teacher" and m.status == "pending"
+    ]
+    await check_teachers_not_judges(db, comp_id, pending_teachers)
 
     old_comp_id = team.comp_id
     team.comp_id = comp_id

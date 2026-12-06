@@ -35,9 +35,10 @@ async def search_users(
     user: CurrentUser,
     role: Literal["student", "teacher"] = Query(description="要搜索的用户角色"),
     keyword: str = Query(min_length=1, max_length=50, description="学号/工号或姓名，模糊匹配"),
+    comp_id: int | None = Query(default=None, description="搜老师时带上：结果里标出该比赛的评委"),
 ):
     """按角色和关键字搜索用户（组队时拉队友/指导老师用），结果不含当前登录用户"""
-    return await service.search_users(db, role, keyword, user)
+    return await service.search_users(db, role, keyword, user, comp_id)
 
 
 @router.post("/forgot-password/send")
