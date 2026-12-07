@@ -5,7 +5,7 @@ from pathlib import PurePosixPath
 from urllib.parse import quote
 
 from fastapi import Response, UploadFile
-from sqlalchemy import select, update
+from sqlalchemy import case, select, update
 from starlette.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -847,7 +847,11 @@ async def _teacher_team_item(db: AsyncSession, team: ApplyTeam) -> TeacherTeamIt
 
 
 async def list_teacher_teams(db: AsyncSession, user: SysUser, status: str | None) -> list[TeacherTeamItem]:
-    """指导老师视角：我指导的全部队伍（可按申报状态过滤，submitted 即待审核）"""
+    """指导老师视角：我指导的全部队伍（可按申报状态过滤，submitted 即待审核）。
+
+    排序：需要老师处理的在前 —— 待审核 → 已驳回（学生改完会重新提交）→ 草稿中 → 已通过；
+    同一状态内按最后更新时间新的在前。
+    """
     if user.role not in ("teacher", "admin"):
         raise ForbiddenError("只有指导老师可以访问")
     result = await db.execute(
@@ -859,7 +863,18 @@ async def list_teacher_teams(db: AsyncSession, user: SysUser, status: str | None
             TeamMember.is_deleted == 0,
             ApplyTeam.is_deleted == 0,
         )
-        .order_by(ApplyTeam.id.desc())
+        .order_by(
+            # CASE WHEN：状态是哪个值就得到对应的数字，按数字升序；不在列表里的状态排最后（5）
+            case(
+                (ApplyTeam.apply_status == "submitted", 1),
+                (ApplyTeam.apply_status == "teacher_reject", 2),
+                (ApplyTeam.apply_status == "draft", 3),
+                (ApplyTeam.apply_status == "teacher_pass", 4),
+                else_=5,
+            ).asc(),
+            ApplyTeam.update_time.desc(),
+            ApplyTeam.id.desc(),
+        )
     )
     teams = list(result.scalars().all())
     if status:
