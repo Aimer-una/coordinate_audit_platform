@@ -28,6 +28,8 @@ class RosterCreateRequest(BaseModel):
     user_type: Literal["student", "teacher"]
     real_name: str = Field(max_length=30)
     academy: str | None = Field(description="学院，注册时带到账号里")
+    grade_year: str | None = Field(default=None, max_length=10, description="届，如 2026；教师不填")
+    class_name: str | None = Field(default=None, max_length=50, description="班级；教师不填")
 
     @field_validator("user_no", "real_name")
     @classmethod
@@ -47,6 +49,12 @@ class RosterCreateRequest(BaseModel):
             raise ValueError(f"学院必须是以下之一：{'、'.join(ACADEMIES)}")
         return v
 
+    @field_validator("grade_year", "class_name")
+    @classmethod
+    def check_optional_text(cls, v: str | None) -> str | None:
+        # 选填项：只有空格的当作没填（存成 null，列表里显示成 -）
+        return v.strip() or None if v is not None else None
+
 
 class RosterUpdateRequest(RosterCreateRequest):
     """管理员修改名单成员的请求体（填错学号/姓名/类型/学院时用），字段和新增一样"""
@@ -62,6 +70,8 @@ class RosterItem(BaseModel):
     user_type: str
     real_name: str
     academy: str | None
+    grade_year: str | None
+    class_name: str | None
     # 激活/注册状态：none 未生成 / active 有效 / expired 已过期 / activated 已注册激活
     code_status: Literal["none", "active", "expired", "activated"]
     activate_expire_time: datetime | None
@@ -73,6 +83,22 @@ class RosterPageResponse(BaseModel):
 
     total: int
     items: list[RosterItem]
+
+
+class ImportRowError(BaseModel):
+    """导入时某一行的问题"""
+
+    row: int # Excel 里的行号（表头是第 1 行，数据从第 2 行开始）
+    reason: str
+
+
+class RosterImportResult(BaseModel):
+    """Excel 导入的结果。有任何一行有问题时整份都不导入（imported 和 skipped 都是 0）"""
+
+    total: int # Excel 里一共读到了多少人（不含表头和空行）
+    imported: int
+    skipped: int # 已经在名单里、被跳过的人数
+    errors: list[ImportRowError]
 
 
 class ActivateCodeResponse(BaseModel):

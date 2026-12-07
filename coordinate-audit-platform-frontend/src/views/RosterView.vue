@@ -4,8 +4,10 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   addRosterMember,
   deleteRosterMember,
+  downloadRosterTemplate,
   genActivateCode,
   getAcademies,
+  importRosterExcel,
   listRoster,
   updateRosterMember,
 } from '@/api/roster'
@@ -81,7 +83,7 @@ const addDialogVisible = ref(false)
 const editingId = ref(null)
 const submitting = ref(false)
 const addFormRef = ref()
-const addForm = reactive({ user_no: '', user_type: 'student', real_name: '', academy: '' })
+const addForm = reactive({ user_no: '', user_type: 'student', real_name: '', academy: '', grade_year: '', class_name: '' })
 
 const addRules = {
   user_no: [{ required: true, message: '请输入学号/工号', trigger: 'blur' }],
@@ -92,7 +94,14 @@ const addRules = {
 
 function openAddDialog() {
   editingId.value = null
-  Object.assign(addForm, { user_no: '', user_type: 'student', real_name: '', academy: '' })
+  Object.assign(addForm, {
+    user_no: '',
+    user_type: 'student',
+    real_name: '',
+    academy: '',
+    grade_year: '',
+    class_name: '',
+  })
   addDialogVisible.value = true
 }
 
@@ -103,6 +112,8 @@ function openEditDialog(row) {
     user_type: row.user_type,
     real_name: row.real_name,
     academy: row.academy || '',
+    grade_year: row.grade_year || '',
+    class_name: row.class_name || '',
   })
   addDialogVisible.value = true
 }
@@ -111,7 +122,13 @@ async function submitAdd() {
   await addFormRef.value.validate()
   submitting.value = true
   try {
-    const data = { ...addForm, academy: addForm.academy || null }
+    const data = {
+      ...addForm,
+      academy: addForm.academy || null,
+      // 届和班级只有学生用；教师不填
+      grade_year: addForm.user_type === 'student' ? addForm.grade_year.trim() || null : null,
+      class_name: addForm.user_type === 'student' ? addForm.class_name.trim() || null : null,
+    }
     if (editingId.value === null) {
       await addRosterMember(data)
       ElMessage.success('添加成功')
@@ -187,6 +204,40 @@ async function copyCode() {
   }
 }
 
+// ---------- Excel 导入 ----------
+const importDialogVisible = ref(false)
+const importFile = ref(null) // 选中的文件
+const importing = ref(false)
+const importResult = ref(null) // 后端返回的导入结果
+
+function handleDownloadTemplate() {
+  downloadRosterTemplate()
+}
+
+// el-upload 选好文件时调用；uploadFile.raw 才是真正的 File 对象
+function handleImportFileChange(uploadFile) {
+  importFile.value = uploadFile.raw
+  importResult.value = null
+}
+
+// 关闭弹窗后清空，下次打开是干净的状态
+function resetImport() {
+  importFile.value = null
+  importResult.value = null
+}
+
+async function handleImport() {
+  importing.value = true
+  try {
+    importResult.value = await importRosterExcel(importFile.value)
+    if (importResult.errors.length === 0) fetchList() // 导入成功才刷新列表
+  } catch {
+    // 400（不是模板 / 文件打不开）等错误提示已在拦截器里弹出
+  } finally {
+    importing.value = false
+  }
+}
+
 onMounted(async () => {
   fetchList()
   try {
@@ -206,7 +257,11 @@ onMounted(async () => {
         <h2 class="page-title">校内人员名单</h2>
         <p class="page-desc">注册时按此名单核对学号与姓名，账号角色由名单中的用户类型决定</p>
       </div>
-      <el-button class="add-btn" type="primary" :icon="'Plus'" @click="openAddDialog">新增成员</el-button>
+      <div class="header-actions">
+        <el-button :icon="'Download'" @click="handleDownloadTemplate">下载模板</el-button>
+        <el-button :icon="'Upload'" @click="importDialogVisible = true">导入 Excel</el-button>
+        <el-button class="add-btn" type="primary" :icon="'Plus'" @click="openAddDialog">新增成员</el-button>
+      </div>
     </div>
 
     <!-- 筛选 -->
@@ -249,6 +304,12 @@ onMounted(async () => {
       </el-table-column>
       <el-table-column label="学院" min-width="140">
         <template #default="{ row }">{{ row.academy || '-' }}</template>
+      </el-table-column>
+      <el-table-column label="届" width="90">
+        <template #default="{ row }">{{ row.user_type === 'student' ? row.grade_year || '-' : '-' }}</template>
+      </el-table-column>
+      <el-table-column label="班级" width="120">
+        <template #default="{ row }">{{ row.user_type === 'student' ? row.class_name || '-' : '-' }}</template>
       </el-table-column>
       <el-table-column label="激活码" min-width="180">
         <template #default="{ row }">
@@ -351,11 +412,79 @@ onMounted(async () => {
           <el-option v-for="a in academies" :key="a" :label="a" :value="a" />
         </el-select>
       </el-form-item>
+      <!-- 届和班级只有学生需要填，选「教师」时不显示 -->
+      <template v-if="addForm.user_type === 'student'">
+        <el-form-item label="届">
+          <el-input v-model="addForm.grade_year" maxlength="10" placeholder="选填，如 2026" />
+        </el-form-item>
+        <el-form-item label="班级">
+          <el-input v-model="addForm.class_name" maxlength="50" placeholder="选填，如 软件1班" />
+        </el-form-item>
+      </template>
     </el-form>
     <template #footer>
       <el-button @click="addDialogVisible = false">取消</el-button>
       <el-button type="primary" :loading="submitting" @click="submitAdd">
         {{ editingId === null ? '确定' : '保存' }}
+      </el-button>
+    </template>
+  </el-dialog>
+
+  <!-- 导入 Excel 对话框 -->
+  <el-dialog v-model="importDialogVisible" title="从 Excel 导入名单" width="560px" @closed="resetImport">
+    <ol class="import-steps">
+      <li>先下载模板，把学校发的人员信息按模板的列填好（第一个工作表「名单」，从第 2 行开始一行一个人）。</li>
+      <li>选择填好的文件，点「开始导入」。</li>
+    </ol>
+    <el-upload
+      class="import-upload"
+      drag
+      accept=".xlsx"
+      :auto-upload="false"
+      :show-file-list="false"
+      :on-change="handleImportFileChange"
+    >
+      <div class="upload-text">把文件拖到这里，或者<em>点击选择</em></div>
+      <template #tip>
+        <div class="upload-tip">只能用 .xlsx 格式，一次导入一个文件</div>
+      </template>
+    </el-upload>
+
+    <div v-if="importFile" class="import-file">已选择：{{ importFile.name }}</div>
+
+    <!-- 导入结果：没有任何一行有问题时显示统计，有问题时逐行列出原因 -->
+    <div v-if="importResult" class="import-result">
+      <template v-if="importResult.errors.length === 0">
+        <el-alert type="success" :closable="false">
+          <template #title>
+            导入完成：Excel 里共 {{ importResult.total }} 人，新增 {{ importResult.imported }} 人，跳过
+            {{ importResult.skipped }} 人（已经在名单里）
+          </template>
+        </el-alert>
+      </template>
+      <template v-else>
+        <el-alert type="error" :closable="false">
+          <template #title>
+            有 {{ importResult.errors.length }} 行填写有问题，这一份都没有导入。请按下面的提示修改后重新上传
+          </template>
+        </el-alert>
+        <ul class="import-errors">
+          <li v-for="e in importResult.errors" :key="e.row">
+            <span class="error-row">第 {{ e.row }} 行</span>{{ e.reason }}
+          </li>
+        </ul>
+      </template>
+    </div>
+
+    <template #footer>
+      <el-button @click="importDialogVisible = false">关闭</el-button>
+      <el-button
+        type="primary"
+        :loading="importing"
+        :disabled="!importFile"
+        @click="handleImport"
+      >
+        开始导入
       </el-button>
     </template>
   </el-dialog>
@@ -381,6 +510,69 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+/* 页头右边的几个按钮 */
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* 导入弹窗 */
+.import-steps {
+  padding-left: 18px;
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.9;
+  color: #6b7280;
+}
+
+.import-upload {
+  margin-bottom: 6px;
+}
+
+.upload-text {
+  padding: 18px 0;
+  font-size: 13px;
+  color: #6b7280;
+}
+
+.upload-text em {
+  color: #1d4ed8;
+  font-style: normal;
+}
+
+.upload-tip {
+  font-size: 12px;
+  color: #9ca3af;
+}
+
+.import-file {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: #6b7280;
+}
+
+.import-result {
+  margin-top: 14px;
+}
+
+.import-errors {
+  max-height: 180px;
+  padding: 10px 16px 10px 34px;
+  margin: 10px 0 0;
+  overflow-y: auto;
+  font-size: 13px;
+  line-height: 1.9;
+  color: #ef4444;
+  background: #fef2f2;
+  border-radius: 10px;
+}
+
+.error-row {
+  margin-right: 8px;
+  font-weight: 600;
+}
+
 /* 名单页卡片与页头 */
 .roster-card {
   border: none;

@@ -7,11 +7,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import security
 from app.core.config import settings
 from app.core.exceptions import BadRequestError, ConflictError, NotFoundError
-from app.modules.sys_roster import repository
+from app.modules.sys_roster import excel, repository
 from app.modules.sys_roster.models import SysRoster
 from app.modules.sys_roster.schemas import (
     ActivateCodeResponse,
     RosterCreateRequest,
+    RosterImportResult,
     RosterItem,
     RosterPageResponse,
     RosterUpdateRequest,
@@ -31,6 +32,8 @@ async def add_member(db: AsyncSession, req: RosterCreateRequest) -> RosterItem:
         user_type=req.user_type,
         real_name=req.real_name,
         academy=req.academy,
+        grade_year=req.grade_year,
+        class_name=req.class_name,
     )
     try:
         member = await repository.add(db, member)
@@ -39,6 +42,41 @@ async def add_member(db: AsyncSession, req: RosterCreateRequest) -> RosterItem:
         await db.rollback()
         raise ConflictError(f"学号/工号 {req.user_no} 已在名单中")
     return _to_item(member)
+
+
+async def import_excel(db: AsyncSession, file) -> RosterImportResult:
+    """导入名单 Excel：先解析并逐行检查，全部没问题才写库。
+
+    任何一行有问题 -> 整份不导入，把每一行的原因返回给管理员，改完重新上传。
+    没问题时：已经在名单里的人跳过（不覆盖，他们可能已经注册了账号），其余写入。
+    """
+    if file.size is not None and file.size > excel.MAX_FILE_BYTES:
+        raise BadRequestError("文件太大，请确认上传的是填写好的名单模板（不超过 5 MB）")
+    content = await file.read()
+    if len(content) > excel.MAX_FILE_BYTES:
+        raise BadRequestError("文件太大，请确认上传的是填写好的名单模板（不超过 5 MB）")
+    try:
+        rows, errors = excel.parse_workbook(content)
+    except ValueError as e:
+        # 文件打不开 / 表头和模板不一致
+        raise BadRequestError(str(e)) from e
+    if errors:
+        return RosterImportResult(total=len(rows), imported=0, skipped=0, errors=errors)
+
+    skipped = 0
+    members: list[SysRoster] = []
+    for row in rows:
+        # 名单里已经有这个学号/工号：跳过。表里同一学号只允许出现一次（唯一索引）
+        if await repository.get_by_user_no(db, row["user_no"]):
+            skipped += 1
+            continue
+        members.append(SysRoster(**row))
+    db.add_all(members)
+    await db.commit()
+    logger.info("管理员从 Excel 导入名单：读入 %s 人，新增 %s，跳过 %s", len(rows), len(members), skipped)
+    return RosterImportResult(
+        total=len(rows), imported=len(members), skipped=skipped, errors=[]
+    )
 
 
 async def page_members(
@@ -88,6 +126,8 @@ def _to_item(member: SysRoster) -> RosterItem:
         user_type=member.user_type,
         real_name=member.real_name,
         academy=member.academy,
+        grade_year=member.grade_year,
+        class_name=member.class_name,
         code_status=code_status,
         activate_expire_time=member.activate_expire_time,
         create_time=member.create_time,
@@ -114,6 +154,8 @@ async def update_member(db: AsyncSession, member_id: int, req: RosterUpdateReque
     member.user_type = req.user_type
     member.real_name = req.real_name
     member.academy = req.academy
+    member.grade_year = req.grade_year
+    member.class_name = req.class_name
     await db.commit()
     await db.refresh(member)
     logger.info("管理员修改了名单成员 %s（%s）", member.real_name, member.user_no)

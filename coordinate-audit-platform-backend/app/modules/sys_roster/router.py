@@ -1,14 +1,15 @@
 from typing import Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, UploadFile
 
 from app.core.deps import DB, AdminUser
-from app.modules.sys_roster import service
+from app.modules.sys_roster import excel, service
 from app.modules.sys_roster.schemas import (
     ACADEMIES,
     ActivateCodeResponse,
     AcademyResponse,
     RosterCreateRequest,
+    RosterImportResult,
     RosterItem,
     RosterPageResponse,
     RosterUpdateRequest,
@@ -22,6 +23,18 @@ router = APIRouter(prefix="/api/roster", tags=["校内人员名单"])
 async def list_academies(_admin: AdminUser):
     """获取可选学院列表（前端下拉的数据源，与后端校验共用一份常量）"""
     return AcademyResponse(academies=list(ACADEMIES))
+
+
+@router.get("/template")
+async def download_template(_admin: AdminUser):
+    """下载导入用的 Excel 模板（xlsx）。管理员把学校发的人员信息填进这个模板再上传"""
+    return excel.build_template()
+
+
+@router.post("/import", response_model=RosterImportResult)
+async def import_members(file: UploadFile, db: DB, _admin: AdminUser):
+    """按模板导入名单（xlsx）。先整体检查，有任何一行有问题就整份不导入，并逐行说明原因"""
+    return await service.import_excel(db, file)
 
 
 @router.get("", response_model=RosterPageResponse)
