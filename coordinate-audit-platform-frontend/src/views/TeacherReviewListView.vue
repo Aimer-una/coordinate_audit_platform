@@ -3,10 +3,9 @@ import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Trophy } from '@element-plus/icons-vue'
 import { listTeacherTeams } from '@/api/team'
+import { usePagedList } from '@/composables/usePagination'
 
 const router = useRouter()
-const loading = ref(false)
-const teams = ref([])
 const activeStatus = ref('submitted')
 
 // 状态过滤 tab：submitted 是待审核，放最前面；草稿=学生还没提交，老师能看到才能及时提醒
@@ -39,26 +38,28 @@ const PHASE = {
   已关闭: { type: 'info' },
 }
 
-async function fetchList() {
-  loading.value = true
-  try {
-    teams.value = await listTeacherTeams(activeStatus.value || undefined)
-  } catch {
-    // 错误提示已在拦截器里弹出
-  } finally {
-    loading.value = false
-  }
+// 每页 6 个队伍卡片（一行 3 个两行）
+const PAGE_SIZE = 6
+
+// 这个接口一次返回当前状态下的全部队伍，这里按页码截取其中 6 条
+async function loadPage({ page, page_size }) {
+  const list = await listTeacherTeams(activeStatus.value || undefined)
+  const start = (page - 1) * page_size
+  return { items: list.slice(start, start + page_size), total: list.length }
 }
 
+const { items: teams, total, page, loading, fetchPage, go } = usePagedList(loadPage, PAGE_SIZE)
+
+// 切换状态页签后回到第 1 页
 function switchTab() {
-  fetchList()
+  go(1)
 }
 
 function goDetail(team) {
   router.push(`/teacher/review/${team.id}`)
 }
 
-onMounted(fetchList)
+onMounted(() => fetchPage())
 </script>
 
 <template>
@@ -80,7 +81,7 @@ onMounted(fetchList)
     </el-tabs>
 
     <div v-loading="loading" class="list-area">
-      <el-empty v-if="!loading && teams.length === 0" description="该状态下暂无队伍" />
+      <el-empty v-if="!loading && total === 0" description="该状态下暂无队伍" />
 
       <div v-else class="team-grid">
         <el-card v-for="t in teams" :key="t.id" class="team-card" shadow="hover" @click="goDetail(t)">
@@ -113,11 +114,29 @@ onMounted(fetchList)
           <div class="go-detail">点击查看审核详情 →</div>
         </el-card>
       </div>
+
+      <!-- 分页：数据不足一页（6 条）时不显示 -->
+      <div v-if="total > PAGE_SIZE" class="pagination">
+        <el-pagination
+          :current-page="page"
+          :page-size="PAGE_SIZE"
+          :total="total"
+          layout="prev, pager, next"
+          @current-change="go"
+        />
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
+/* 分页：居中 */
+.pagination {
+  display: flex;
+  justify-content: center;
+  margin-top: 22px;
+}
+
 .page-header {
   margin-bottom: 14px;
 }
