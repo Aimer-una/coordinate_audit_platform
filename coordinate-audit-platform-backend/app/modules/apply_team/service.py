@@ -30,6 +30,7 @@ from app.modules.apply_team.schemas import (
     TeacherVersionFileItem,
     TeacherVersionHistoryItem,
     MyTeamItem,
+    MyTeamPageResponse,
     MyTeamMemberItem,
     TeamCreateRequest,
     TeamCreateResponse,
@@ -168,9 +169,16 @@ async def validate_member_accounts(db: AsyncSession, member_ids: list[int], teac
             raise BadRequestError(f"{t.real_name}（{t.username}）不是可担任指导老师的教师账号")
 
 
-async def list_my_teams(db: AsyncSession, user: SysUser) -> list[MyTeamItem]:
-    """当前登录用户所属的全部队伍：队长/队员/指导老师三种身份都会返回"""
-    pairs = await repository.list_by_user(db, user.id)
+async def list_my_teams(
+    db: AsyncSession, user: SysUser, page: int | None = None, page_size: int = 10
+) -> list[MyTeamItem] | MyTeamPageResponse:
+    """当前登录用户所属的队伍：队长/队员/指导老师三种身份都会返回。
+
+    传 page 时只返回第 page 页的 page_size 支，外加总数；不传则返回全部（旧用法，保持不变）。
+    """
+    offset = (page - 1) * page_size if page is not None else None
+    pairs = await repository.list_by_user(db, user.id, offset, page_size)
+    total = await repository.count_by_user(db, user.id) if page is not None else len(pairs)
     if not pairs:
         return []
 
@@ -208,7 +216,7 @@ async def list_my_teams(db: AsyncSession, user: SysUser) -> list[MyTeamItem]:
                 ],
             )
         )
-    return items
+    return MyTeamPageResponse(total=total, items=items) if page is not None else items
 
 
 async def _invite_items(db: AsyncSession, team_id: int) -> list[TeamInviteItem]:

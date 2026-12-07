@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.apply_team.models import ApplyTeam
@@ -46,9 +46,11 @@ async def get_student_user_ids_by_comp(db: AsyncSession, comp_id: int) -> set[in
     return {uid for (uid,) in result.all()}
 
 
-async def list_by_user(db: AsyncSession, user_id: int) -> list[tuple[ApplyTeam, str]]:
-    """用户所属的全部队伍（含队长/队员/指导老师身份），新队伍在前"""
-    result = await db.execute(
+async def list_by_user(
+    db: AsyncSession, user_id: int, offset: int | None = None, limit: int | None = None
+) -> list[tuple[ApplyTeam, str]]:
+    """用户所属的全部队伍（含队长/队员/指导老师身份），新队伍在前；传 offset 时只取其中一段"""
+    stmt = (
         select(ApplyTeam, TeamMember.member_role)
         .join(TeamMember, TeamMember.team_id == ApplyTeam.id)
         .where(
@@ -58,7 +60,25 @@ async def list_by_user(db: AsyncSession, user_id: int) -> list[tuple[ApplyTeam, 
         )
         .order_by(ApplyTeam.id.desc())
     )
+    if offset is not None:
+        stmt = stmt.offset(offset).limit(limit)
+    result = await db.execute(stmt)
     return [(team, role) for team, role in result.all()]
+
+
+async def count_by_user(db: AsyncSession, user_id: int) -> int:
+    """用户所属的队伍总数（分页用），条件和 list_by_user 一致"""
+    result = await db.execute(
+        select(func.count())
+        .select_from(ApplyTeam)
+        .join(TeamMember, TeamMember.team_id == ApplyTeam.id)
+        .where(
+            TeamMember.user_id == user_id,
+            TeamMember.is_deleted == 0,
+            ApplyTeam.is_deleted == 0,
+        )
+    )
+    return result.scalar_one()
 
 
 async def list_members_by_team(db: AsyncSession, team_id: int) -> list[TeamMember]:

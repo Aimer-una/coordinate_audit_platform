@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 
 from app.core.deps import DB, CurrentUser
 from app.modules.message import service
@@ -14,9 +14,14 @@ router = APIRouter(prefix="/api/messages", tags=["站内消息"])
 
 
 @router.get("", response_model=MessageListResponse)
-async def list_my_messages(db: DB, user: CurrentUser):
-    """我的消息列表（新的在前），附带未读数和待处理的邀请数"""
-    return await service.list_my_messages(db, user)
+async def list_my_messages(
+    db: DB,
+    user: CurrentUser,
+    page: int = Query(1, ge=1, description="页码，从 1 开始"),
+    page_size: int = Query(10, ge=1, le=100, description="每页条数"),
+):
+    """我的消息列表（待处理的在前，其余新的在前），按页返回，附带总数、未读数和待处理的邀请数"""
+    return await service.list_my_messages(db, user, page, page_size)
 
 
 @router.get("/unread-count", response_model=UnreadCountResponse)

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.message.models import SysMessage
@@ -46,12 +46,27 @@ async def get_by_id(db: AsyncSession, message_id: int) -> SysMessage | None:
     return await db.get(SysMessage, message_id)
 
 
-async def list_by_receiver(db: AsyncSession, user_id: int) -> list[SysMessage]:
-    """某用户收到的全部消息，新的在前"""
-    result = await db.execute(
-        select(SysMessage).where(SysMessage.receiver_user_id == user_id).order_by(SysMessage.id.desc())
+async def list_by_receiver(
+    db: AsyncSession, user_id: int, offset: int | None = None, limit: int | None = None
+) -> list[SysMessage]:
+    """某用户收到的消息：待处理的排最前，其余新的在前。传 offset 时只取其中一段"""
+    stmt = select(SysMessage).where(SysMessage.receiver_user_id == user_id).order_by(
+        # pending 排最前：MySQL 里「表达式为真」是 1，所以用降序
+        (SysMessage.status == "pending").desc(), SysMessage.id.desc()
     )
+    if offset is not None:
+        stmt = stmt.offset(offset).limit(limit)
+    result = await db.execute(stmt)
     return list(result.scalars().all())
+
+
+async def count_by_receiver(db: AsyncSession, user_id: int, **conditions) -> int:
+    """某用户收到的消息条数，conditions 是 SysMessage 列上的等值条件（如 is_read=0）"""
+    stmt = select(func.count()).select_from(SysMessage).where(SysMessage.receiver_user_id == user_id)
+    for column, value in conditions.items():
+        stmt = stmt.where(getattr(SysMessage, column) == value)
+    result = await db.execute(stmt)
+    return result.scalar_one()
 
 
 async def list_by_team(db: AsyncSession, team_id: int) -> list[SysMessage]:

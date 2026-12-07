@@ -23,7 +23,8 @@ export const leaveTeam = (teamId, newLeaderUserId) =>
 export const dissolveTeam = (teamId) => request.delete(`/teams/${teamId}`)
 
 /** 当前登录用户所属的全部队伍（队长/队员/指导老师身份都会返回） */
-export const listMyTeams = () => request.get('/teams/mine')
+/** 我的队伍。传 paging = { page, page_size } 时返回 { total, items } 的一页；不传则返回全部队伍的列表 */
+export const listMyTeams = (paging) => request.get('/teams/mine', { params: paging })
 
 /** 指导老师：我指导的全部队伍，status 可选（draft/submitted/teacher_pass/teacher_reject） */
 export const listTeacherTeams = (status) =>

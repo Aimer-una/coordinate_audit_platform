@@ -28,7 +28,9 @@ class MessageItem(BaseModel):
 class MessageListResponse(BaseModel):
     """我的消息列表：全部消息 + 未读数 + 待处理的邀请数"""
 
+    # total 是消息总条数；items 只是当前这一页的
     items: list[MessageItem]
+    total: int
     unread_count: int
     pending_count: int
 

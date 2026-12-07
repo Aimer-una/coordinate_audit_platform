@@ -1,7 +1,14 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { addRosterMember, genActivateCode, getAcademies, listRoster } from '@/api/roster'
+import {
+  addRosterMember,
+  deleteRosterMember,
+  genActivateCode,
+  getAcademies,
+  listRoster,
+  updateRosterMember,
+} from '@/api/roster'
 
 // ---------- 学院下拉（数据源来自后端，和后端校验共用一份列表） ----------
 const academies = ref([])
@@ -68,8 +75,10 @@ function handleSizeChange(size) {
   fetchList()
 }
 
-// ---------- 新增成员 ----------
+// ---------- 新增 / 修改成员（共用一个弹窗） ----------
 const addDialogVisible = ref(false)
+// null 表示新增，否则是正在修改的成员 id
+const editingId = ref(null)
 const submitting = ref(false)
 const addFormRef = ref()
 const addForm = reactive({ user_no: '', user_type: 'student', real_name: '', academy: '' })
@@ -82,7 +91,19 @@ const addRules = {
 }
 
 function openAddDialog() {
+  editingId.value = null
   Object.assign(addForm, { user_no: '', user_type: 'student', real_name: '', academy: '' })
+  addDialogVisible.value = true
+}
+
+function openEditDialog(row) {
+  editingId.value = row.id
+  Object.assign(addForm, {
+    user_no: row.user_no,
+    user_type: row.user_type,
+    real_name: row.real_name,
+    academy: row.academy || '',
+  })
   addDialogVisible.value = true
 }
 
@@ -90,14 +111,42 @@ async function submitAdd() {
   await addFormRef.value.validate()
   submitting.value = true
   try {
-    await addRosterMember({ ...addForm, academy: addForm.academy || null })
-    ElMessage.success('添加成功')
+    const data = { ...addForm, academy: addForm.academy || null }
+    if (editingId.value === null) {
+      await addRosterMember(data)
+      ElMessage.success('添加成功')
+    } else {
+      await updateRosterMember(editingId.value, data)
+      ElMessage.success('修改成功')
+    }
     addDialogVisible.value = false
     fetchList()
   } catch {
     // 409（学号已存在）等错误提示已在拦截器里弹出
   } finally {
     submitting.value = false
+  }
+}
+
+// ---------- 删除成员 ----------
+async function handleDelete(row) {
+  try {
+    await ElMessageBox.confirm(
+      `确定从名单中删除「${row.real_name}（${row.user_no}）」？删除后此人将无法注册，需要时可以重新添加。`,
+      '删除名单成员',
+      { confirmButtonText: '删除', cancelButtonText: '取消', confirmButtonClass: 'el-button--danger' },
+    )
+  } catch {
+    return // 用户点了取消
+  }
+  try {
+    await deleteRosterMember(row.id)
+    ElMessage.success('已删除')
+    // 删掉了当前页最后一条时往前翻一页
+    if (items.value.length === 1 && query.page > 1) query.page -= 1
+    fetchList()
+  } catch {
+    // 错误提示已在拦截器里弹出
   }
 }
 
@@ -214,7 +263,7 @@ onMounted(async () => {
       <el-table-column label="添加时间" width="170">
         <template #default="{ row }">{{ formatTime(row.create_time) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="130" fixed="right">
+      <el-table-column label="操作" width="240" fixed="right">
         <template #default="{ row }">
           <el-button
             link
@@ -224,6 +273,31 @@ onMounted(async () => {
           >
             {{ { none: '生成激活码', activated: '已激活' }[row.code_status] || '重新生成' }}
           </el-button>
+          <!-- 已激活的人账号已经建好，改名单也不会同步到账号，所以不允许改和删 -->
+          <el-tooltip
+            :disabled="row.code_status !== 'activated'"
+            content="已注册账号，名单不能再修改或删除"
+            placement="top"
+          >
+            <span class="locked-actions">
+              <el-button
+                link
+                type="primary"
+                :disabled="row.code_status === 'activated'"
+                @click="openEditDialog(row)"
+              >
+                修改
+              </el-button>
+              <el-button
+                link
+                type="danger"
+                :disabled="row.code_status === 'activated'"
+                @click="handleDelete(row)"
+              >
+                删除
+              </el-button>
+            </span>
+          </el-tooltip>
         </template>
       </el-table-column>
     </el-table>
@@ -243,7 +317,11 @@ onMounted(async () => {
   </el-card>
 
   <!-- 新增成员对话框 -->
-  <el-dialog v-model="addDialogVisible" title="新增名单成员" width="460px">
+  <el-dialog
+    v-model="addDialogVisible"
+    :title="editingId === null ? '新增名单成员' : '修改名单成员'"
+    width="460px"
+  >
     <el-form
       ref="addFormRef"
       :model="addForm"
@@ -276,7 +354,9 @@ onMounted(async () => {
     </el-form>
     <template #footer>
       <el-button @click="addDialogVisible = false">取消</el-button>
-      <el-button type="primary" :loading="submitting" @click="submitAdd">确定</el-button>
+      <el-button type="primary" :loading="submitting" @click="submitAdd">
+        {{ editingId === null ? '确定' : '保存' }}
+      </el-button>
     </template>
   </el-dialog>
 
@@ -365,6 +445,11 @@ onMounted(async () => {
   display: flex;
   justify-content: flex-end;
   margin-top: 16px;
+}
+
+/* 置灰的按钮不响应鼠标事件，包一层 span 让提示能显示出来 */
+.locked-actions {
+  display: inline-flex;
 }
 
 .expire-text {

@@ -2,12 +2,23 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { ArrowLeft } from '@element-plus/icons-vue'
 import { createTeam } from '@/api/team'
 import { listCompetitions } from '@/api/competition'
 import { searchUsers } from '@/api/user'
 
 const route = useRoute()
 const router = useRouter()
+
+// 返回上一页（从「我的队伍」或比赛列表的「去组队申报」进来都适用）；
+// 直接输入网址打开、没有上一页时回「我的队伍」
+function goBack() {
+  if (window.history.state?.back) {
+    router.back()
+  } else {
+    router.push({ name: 'myTeams' })
+  }
+}
 
 const formRef = ref()
 const submitting = ref(false)
@@ -113,116 +124,145 @@ onMounted(async () => {
 </script>
 
 <template>
-  <el-card class="team-card" shadow="never">
-    <div class="card-header">
-      <div class="header-text">
-        <h2 class="page-title">创建队伍</h2>
-        <p class="page-desc">
-          队长是你自己；可以在这里邀请队友和指导老师（对方同意后才加入），也可以创建后再邀请；提交申报前至少需要 1 名队友和 1 名指导老师
-        </p>
+  <div class="page">
+    <el-button class="back-btn" link :icon="ArrowLeft" @click="goBack">
+      返回
+    </el-button>
+    <el-card class="team-card" shadow="never">
+      <div class="card-header">
+        <div class="header-text">
+          <h2 class="page-title">创建队伍</h2>
+          <p class="page-desc">
+            队长是你自己；可以在这里邀请队友和指导老师（对方同意后才加入），也可以创建后再邀请；提交申报前至少需要 1 名队友和 1 名指导老师
+          </p>
+        </div>
       </div>
-    </div>
 
-    <el-form ref="formRef" :model="form" :rules="rules" label-position="top" @submit.prevent>
-      <el-form-item label="队伍名称" prop="team_name">
-        <el-input v-model="form.team_name" maxlength="100" show-word-limit placeholder="给队伍起个名字" />
-      </el-form-item>
+      <el-form ref="formRef" :model="form" :rules="rules" label-position="top" @submit.prevent>
+        <div class="form-grid">
+          <el-form-item label="队伍名称" prop="team_name">
+            <el-input v-model="form.team_name" maxlength="100" show-word-limit placeholder="给队伍起个名字" />
+          </el-form-item>
 
-      <el-form-item label="申报的比赛项目（选填）" prop="comp_id">
-        <el-select
-          v-model="form.comp_id"
-          filterable
-          clearable
-          placeholder="下拉或输入搜索申报期内的比赛"
-          style="width: 100%"
-        >
-          <el-option v-for="c in competitions" :key="c.id" :label="c.comp_name" :value="c.id">
-            <div class="comp-option">
-              <span>{{ c.comp_name }}</span>
-              <span class="opt-meta">
-                {{ [c.comp_type, `队员上限 ${c.max_members}`, `导师上限 ${c.max_teachers}`].filter(Boolean).join(' · ') }}
-              </span>
+          <el-form-item label="申报的比赛项目（选填）" prop="comp_id">
+            <el-select
+              v-model="form.comp_id"
+              filterable
+              clearable
+              placeholder="下拉或输入搜索申报期内的比赛"
+              style="width: 100%"
+            >
+              <el-option v-for="c in competitions" :key="c.id" :label="c.comp_name" :value="c.id">
+                <div class="comp-option">
+                  <span>{{ c.comp_name }}</span>
+                  <span class="opt-meta">
+                    {{ [c.comp_type, `队员上限 ${c.max_members}`, `导师上限 ${c.max_teachers}`].filter(Boolean).join(' · ') }}
+                  </span>
+                </div>
+              </el-option>
+            </el-select>
+            <div v-if="selectedComp" class="hint">
+              该比赛每队最多 {{ selectedComp.max_members }} 名队友、{{ selectedComp.max_teachers }} 名指导老师
             </div>
-          </el-option>
-        </el-select>
-        <div v-if="selectedComp" class="hint">
-          该比赛每队最多 {{ selectedComp.max_members }} 名队友、{{ selectedComp.max_teachers }} 名指导老师
+          </el-form-item>
         </div>
-      </el-form-item>
+        <div class="form-grid">
 
-      <el-form-item label="邀请队友（选填，不含自己）" prop="member_ids">
-        <el-select
-          v-model="form.member_ids"
-          multiple
-          filterable
-          remote
-          :remote-method="searchStudents"
-          :loading="studentSearching"
-          placeholder="输入学号或姓名搜索，选中即添加"
-          style="width: 100%"
-        >
-          <el-option
-            v-for="u in studentOptions"
-            :key="u.id"
-            :label="`${u.real_name}（${u.username}）`"
-            :value="u.id"
-          >
-            <div class="comp-option">
-              <span>{{ u.real_name }}（{{ u.username }}）</span>
-              <span class="opt-meta">{{ u.academy || '' }}</span>
+          <el-form-item label="邀请队友（选填，不含自己）" prop="member_ids">
+            <el-select
+              v-model="form.member_ids"
+              multiple
+              filterable
+              remote
+              :remote-method="searchStudents"
+              :loading="studentSearching"
+              placeholder="输入学号或姓名搜索，选中即添加"
+              style="width: 100%"
+            >
+              <el-option
+                v-for="u in studentOptions"
+                :key="u.id"
+                :label="`${u.real_name}（${u.username}）`"
+                :value="u.id"
+              >
+                <div class="comp-option">
+                  <span>{{ u.real_name }}（{{ u.username }}）</span>
+                  <span class="opt-meta">{{ u.academy || '' }}</span>
+                </div>
+              </el-option>
+            </el-select>
+            <div class="hint">
+              只能搜索到已注册的同学；对方在「我的消息」里同意邀请后才会加入队伍。未注册的同学请先联系管理员发激活码注册
             </div>
-          </el-option>
-        </el-select>
-        <div class="hint">
-          只能搜索到已注册的同学；对方在「我的消息」里同意邀请后才会加入队伍。未注册的同学请先联系管理员发激活码注册
+          </el-form-item>
+
+          <el-form-item label="邀请指导老师（选填）" prop="teacher_ids">
+            <el-select
+              v-model="form.teacher_ids"
+              multiple
+              filterable
+              remote
+              :remote-method="searchTeachers"
+              :loading="teacherSearching"
+              placeholder="输入工号或姓名搜索，选中即添加"
+              style="width: 100%"
+            >
+              <el-option
+                v-for="u in teacherOptions"
+                :key="u.id"
+                :label="`${u.real_name}（${u.username}）`"
+                :value="u.id"
+                :disabled="u.is_judge"
+              >
+                <div class="comp-option">
+                  <span>{{ u.real_name }}（{{ u.username }}）</span>
+                  <span class="opt-meta">
+                    {{ u.is_judge ? '该比赛评委，不能担任指导老师' : u.academy || '' }}
+                  </span>
+                </div>
+              </el-option>
+            </el-select>
+          </el-form-item>
         </div>
-      </el-form-item>
 
-      <el-form-item label="邀请指导老师（选填）" prop="teacher_ids">
-        <el-select
-          v-model="form.teacher_ids"
-          multiple
-          filterable
-          remote
-          :remote-method="searchTeachers"
-          :loading="teacherSearching"
-          placeholder="输入工号或姓名搜索，选中即添加"
-          style="width: 100%"
+        <el-button
+          class="submit-btn"
+          type="primary"
+          round
+          :loading="submitting"
+          @click="handleSubmit"
         >
-          <el-option
-            v-for="u in teacherOptions"
-            :key="u.id"
-            :label="`${u.real_name}（${u.username}）`"
-            :value="u.id"
-            :disabled="u.is_judge"
-          >
-            <div class="comp-option">
-              <span>{{ u.real_name }}（{{ u.username }}）</span>
-              <span class="opt-meta">
-                {{ u.is_judge ? '该比赛评委，不能担任指导老师' : u.academy || '' }}
-              </span>
-            </div>
-          </el-option>
-        </el-select>
-      </el-form-item>
-
-      <el-button
-        class="submit-btn"
-        type="primary"
-        size="large"
-        :loading="submitting"
-        @click="handleSubmit"
-      >
-        创建队伍
-      </el-button>
-    </el-form>
+          创建队伍
+        </el-button>
+      </el-form>
   </el-card>
+  </div>
 </template>
 
 <style scoped>
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.back-btn {
+  align-self: flex-start;
+  color: #6b7280;
+}
+
+.back-btn:hover {
+  color: #1d4ed8;
+}
+
+/* 两个字段一行，窄屏时退回一列 */
+.form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 20px;
+}
+
 .team-card {
-  max-width: 720px;
-  margin: 0 auto;
   border: none;
   border-radius: 16px;
   box-shadow: 0 12px 40px rgba(23, 37, 90, 0.08);
@@ -273,12 +313,19 @@ onMounted(async () => {
 }
 
 .submit-btn {
-  width: 100%;
+  min-width: 150px;
   margin-top: 6px;
+  padding-right: 26px;
+  padding-left: 26px;
   border: none;
   background: linear-gradient(135deg, #1d4ed8, #4f46e5);
-  letter-spacing: 6px;
   transition: opacity 0.2s;
+}
+
+@media (max-width: 860px) {
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .submit-btn:hover {

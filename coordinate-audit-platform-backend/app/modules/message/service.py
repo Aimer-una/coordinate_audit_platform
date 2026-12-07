@@ -176,12 +176,13 @@ async def _to_item(message: SysMessage, teams: dict, senders: dict, comps: dict)
     )
 
 
-async def list_my_messages(db: AsyncSession, user: SysUser) -> MessageListResponse:
-    """我的消息：新的在前，附带未读数和待处理的邀请数。
+async def list_my_messages(db: AsyncSession, user: SysUser, page: int = 1, page_size: int = 10) -> MessageListResponse:
+    """我的消息：待处理的排最前，其余新的在前；按页返回，附带总数、未读数和待处理的邀请数。
 
     待确认的邀请如果已经没办法同意（队伍提交过申报 / 比赛不在报名期），顺手标成已失效。
+    未读数和待处理数是全部消息的统计，不是当前这一页的。
     """
-    messages = await repository.list_by_receiver(db, user.id)
+    messages = await repository.list_by_receiver(db, user.id, (page - 1) * page_size, page_size)
     team_ids = {m.team_id for m in messages if m.team_id is not None}
     teams = {}
     for team_id in team_ids:
@@ -210,8 +211,9 @@ async def list_my_messages(db: AsyncSession, user: SysUser) -> MessageListRespon
 
     return MessageListResponse(
         items=[await _to_item(m, teams, senders, comps) for m in messages],
-        unread_count=sum(1 for m in messages if not m.is_read),
-        pending_count=sum(1 for m in messages if m.status == STATUS_PENDING),
+        total=await repository.count_by_receiver(db, user.id),
+        unread_count=await repository.count_by_receiver(db, user.id, is_read=0),
+        pending_count=await repository.count_by_receiver(db, user.id, status=STATUS_PENDING),
     )
 
 

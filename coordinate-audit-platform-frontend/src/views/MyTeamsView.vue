@@ -1,12 +1,16 @@
 <script setup>
 import { onMounted, ref } from 'vue'
+import { usePagedList } from '@/composables/usePagination'
 import { useRouter } from 'vue-router'
 import { Trophy } from '@element-plus/icons-vue'
 import { listMyTeams } from '@/api/team'
 
 const router = useRouter()
-const loading = ref(false)
-const teams = ref([])
+// 每页 6 个队伍卡片（一行 3 个，正好两行）
+const PAGE_SIZE = 6
+// 数据由后端按页返回，每次只取当前页
+const { items: teams, total: pagedTotal, page, loading, go } = usePagedList(listMyTeams, PAGE_SIZE)
+
 
 const ROLE = {
   leader: { label: '队长', type: 'primary' },
@@ -29,18 +33,8 @@ const PHASE = {
   已关闭: { type: 'info' },
 }
 
-async function fetchList() {
-  loading.value = true
-  try {
-    teams.value = await listMyTeams()
-  } catch {
-    // 错误提示已在拦截器里弹出
-  } finally {
-    loading.value = false
-  }
-}
 
-onMounted(fetchList)
+onMounted(() => go(1))
 </script>
 
 <template>
@@ -50,10 +44,13 @@ onMounted(fetchList)
         <h2 class="page-title">我的队伍</h2>
         <p class="page-desc">我以队长、队友或指导老师身份加入的所有队伍</p>
       </div>
+      <el-button class="create-btn" type="primary" round :icon="'Plus'" @click="router.push({ name: 'teamCreate' })">
+        创建队伍
+      </el-button>
     </div>
 
     <div v-loading="loading" class="list-area">
-      <el-empty v-if="!loading && teams.length === 0" description="还没有加入任何队伍">
+      <el-empty v-if="!loading && pagedTotal === 0" description="还没有加入任何队伍">
         <el-button type="primary" class="empty-btn" @click="router.push('/student/competitions')">
           去比赛列表看看
         </el-button>
@@ -101,13 +98,39 @@ onMounted(fetchList)
           </div>
         </el-card>
       </div>
+    <!-- 分页：每翻一页向后端请求一次 -->
+    <div v-if="pagedTotal > PAGE_SIZE" class="pagination">
+      <el-pagination
+        :current-page="page"
+        :page-size="PAGE_SIZE"
+        :total="pagedTotal"
+        layout="prev, pager, next"
+        :hide-on-single-page="false"
+        @current-change="go"
+      />
+    </div>
     </div>
   </div>
 </template>
 
 <style scoped>
 .page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   margin-bottom: 18px;
+}
+
+/* 页头右侧的主按钮，和管理员端「创建比赛」一个样式 */
+.create-btn {
+  padding-right: 20px;
+  padding-left: 20px;
+  border: none;
+  background: linear-gradient(135deg, #1d4ed8, #4f46e5);
+}
+
+.create-btn:hover {
+  opacity: 0.9;
 }
 
 .page-title {
@@ -224,5 +247,12 @@ onMounted(fetchList)
 
 .empty-btn {
   margin-top: 12px;
+}
+
+/* 分页：居中，卡片下面留一点距离 */
+.pagination {
+  display: flex;
+  justify-content: center;
+  margin-top: 22px;
 }
 </style>

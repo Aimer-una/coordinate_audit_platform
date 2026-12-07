@@ -51,9 +51,6 @@ function handleLogout() {
           <router-link to="/student/messages" class="nav-item" active-class="nav-item--active">
             <el-badge :value="unreadCount" :max="99" :hidden="unreadCount === 0">消息</el-badge>
           </router-link>
-          <router-link to="/student/team/create" class="nav-item" active-class="nav-item--active">
-            创建队伍
-          </router-link>
         </nav>
       </div>
       <div class="right">

@@ -1,6 +1,6 @@
 import json
 
-from fastapi import APIRouter, File, Form, UploadFile
+from fastapi import APIRouter, File, Form, Query, UploadFile
 
 from app.core.deps import DB, CurrentUser
 from app.core.exceptions import BadRequestError
@@ -10,6 +10,7 @@ from app.modules.message.schemas import TeamInviteItem, TeamInviteRequest
 from app.modules.apply_team.schemas import (
     ApplicationView,
     MemberDetailItem,
+    MyTeamPageResponse,
     MyTeamItem,
     ReviewRejectRequest,
     TeacherTeamItem,
@@ -30,10 +31,16 @@ async def create_team(req: TeamCreateRequest, db: DB, user: CurrentUser):
     return await service.create_team(db, user, req)
 
 
-@router.get("/mine", response_model=list[MyTeamItem])
-async def list_my_teams(db: DB, user: CurrentUser):
-    """当前登录用户所属的全部队伍（队长/队员/指导老师身份都会返回）"""
-    return await service.list_my_teams(db, user)
+@router.get("/mine", response_model=list[MyTeamItem] | MyTeamPageResponse)
+async def list_my_teams(
+    db: DB,
+    user: CurrentUser,
+    page: int | None = Query(None, ge=1, description="页码；不传则返回全部"),
+    page_size: int = Query(10, ge=1, le=100, description="每页条数"),
+):
+    """当前登录用户所属的队伍（队长/队员/指导老师身份都会返回）；
+    传 page 时返回 {total, items} 的一页，不传则返回全部队伍的列表"""
+    return await service.list_my_teams(db, user, page, page_size)
 
 
 @router.get("/application", response_model=ApplicationView)

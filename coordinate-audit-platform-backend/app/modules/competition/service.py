@@ -118,18 +118,31 @@ async def update_competition(
     return CompetitionItem.model_validate(competition)
 
 
-async def list_for_user(db: AsyncSession, role: str, finished_only: bool = False) -> CompetitionListResponse:
+async def list_for_user(
+    db: AsyncSession,
+    role: str,
+    finished_only: bool = False,
+    page: int | None = None,
+    page_size: int = 10,
+) -> CompetitionListResponse:
     """比赛列表：管理员看全部，学生等角色看除“已结束/草稿/手动关闭”外的比赛。
 
     finished_only=True 时只返回评审已结束的比赛（「比赛排名」入口页用）。
+    传了 page 就按页返回（第 page 页，每页 page_size 条，total 是筛选后的总数）；
+    不传则返回全部。
     """
+    now = datetime.now()
+    offset = (page - 1) * page_size if page is not None else None
     if finished_only:
-        competitions = await repository.list_finished(db, datetime.now())
+        competitions = await repository.list_finished(db, now, offset, page_size)
+        total = await repository.count_finished(db, now) if page is not None else len(competitions)
     elif role == "admin":
         competitions = await repository.list_all(db)
+        total = len(competitions)
     else:
-        competitions = await repository.list_for_students(db, datetime.now())
+        competitions = await repository.list_for_students(db, now, offset, page_size)
+        total = await repository.count_for_students(db, now) if page is not None else len(competitions)
     return CompetitionListResponse(
-        total=len(competitions),
+        total=total,
         items=[CompetitionItem.model_validate(c) for c in competitions],
     )

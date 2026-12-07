@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 
 from app.core.deps import DB, AdminUser, CurrentUser
 from app.modules.competition import service
@@ -99,7 +99,14 @@ async def set_judges(comp_id: int, req: CompetitionJudgeSetRequest, db: DB, admi
 
 
 @router.get("", response_model=CompetitionListResponse)
-async def list_competitions(db: DB, user: CurrentUser, finished_only: bool = False):
+async def list_competitions(
+    db: DB,
+    user: CurrentUser,
+    finished_only: bool = False,
+    page: int | None = Query(None, ge=1, description="页码；不传则返回全部"),
+    page_size: int = Query(10, ge=1, le=100, description="每页条数"),
+):
     """比赛列表：管理员返回全部，其他角色只返回申报期内的开放比赛；
-    finished_only=true 时只返回评审已结束的比赛（「比赛排名」入口页用）"""
-    return await service.list_for_user(db, user.role, finished_only)
+    finished_only=true 时只返回评审已结束的比赛（「比赛排名」入口页用）；
+    传 page 时按页返回"""
+    return await service.list_for_user(db, user.role, finished_only, page, page_size)

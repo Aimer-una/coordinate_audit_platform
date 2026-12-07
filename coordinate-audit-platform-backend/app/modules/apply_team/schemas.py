@@ -55,6 +55,13 @@ class MyTeamItem(BaseModel):
     members: list[MyTeamMemberItem]
 
 
+class MyTeamPageResponse(BaseModel):
+    """我的队伍（分页）：total 是我所属的队伍总数，items 是当前这一页"""
+
+    total: int
+    items: list[MyTeamItem]
+
+
 class TeamEventItem(BaseModel):
     """队伍动态里的一条：某人退出 / 被移出 / 队长转让。文字由后端按队伍视角拼好"""
 
