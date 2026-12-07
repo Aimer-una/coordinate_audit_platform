@@ -11,7 +11,21 @@ import {
   updateCompetition,
 } from '@/api/competition'
 import { searchUsers } from '@/api/user'
-import { Bottom, Close, Finished, Lock, Medal, Plus, Top, UserFilled } from '@element-plus/icons-vue'
+import {
+  Bottom,
+  CircleCheck,
+  Close,
+  EditPen,
+  Finished,
+  List,
+  Lock,
+  Medal,
+  Plus,
+  Promotion,
+  Search,
+  Top,
+  UserFilled,
+} from '@element-plus/icons-vue'
 
 const router = useRouter()
 const listLoading = ref(false)
@@ -325,6 +339,93 @@ async function handleCriteriaSave() {
   }
 }
 
+// ---------- 筛选：都在前端做（管理员一次取回全部比赛，数量不多）----------
+// 顶部四块统计。key 就是点击后要看的阶段，'' 表示全部；phases 是这一块统计哪些阶段
+const STATS = [
+  { key: '', phases: null, label: '全部比赛', icon: List },
+  { key: '报名中', phases: ['报名中'], label: '报名中', icon: Promotion },
+  { key: '评审中', phases: ['评审中'], label: '评审中', icon: EditPen },
+  { key: '已结束', phases: ['已结束', '已关闭'], label: '已结束', icon: CircleCheck },
+]
+const PHASES = ['未发布', '未开始', '报名中', '待评审', '评审中', '已结束', '已关闭']
+// 时间筛选可以按哪几种时间来筛
+const TIME_TYPES = [
+  { value: 'end_time', label: '申报截止时间' },
+  { value: 'review_end', label: '评审截止时间' },
+  { value: 'create_time', label: '创建时间' },
+]
+
+// 当前看哪个阶段：'' = 全部。顶部统计块和下面的「状态」下拉用的是同一个值
+const activePhase = ref('')
+const keyword = ref('') // 比赛名称搜索
+const timeType = ref('end_time')
+const filterRange = ref([]) // [开始日期, 结束日期]，格式 YYYY-MM-DD；空数组 = 不按时间筛
+
+// 四块统计的数字：始终按全部比赛算，不随筛选变化
+const countPhases = (phases) =>
+  phases ? items.value.filter((c) => phases.includes(c.phase)).length : items.value.length
+
+// 点顶部统计块：看这个阶段
+function selectStat(stat) {
+  activePhase.value = stat.key
+}
+
+// 有没有筛选条件（决定「重置」按钮是否可点）
+const hasFilter = computed(() => Boolean(activePhase.value || keyword.value.trim() || filterRange.value?.length))
+
+function resetFilters() {
+  activePhase.value = ''
+  keyword.value = ''
+  timeType.value = 'end_time'
+  filterRange.value = []
+}
+
+// 表格显示的比赛 = 满足 阶段 + 名称 + 时间 三个条件的
+const visibleItems = computed(() => {
+  const word = keyword.value.trim().toLowerCase()
+  const [start, end] = filterRange.value || []
+  return items.value.filter((c) => {
+    if (activePhase.value && c.phase !== activePhase.value) return false
+    if (word && !c.comp_name.toLowerCase().includes(word)) return false
+    // 时间在接口里是 2026-12-07T10:00:00 这种格式，取前 10 位就是日期；没填这个时间的比赛筛不出来
+    if (start && end) {
+      const day = String(c[timeType.value] || '').slice(0, 10)
+      if (day < start || day > end) return false
+    }
+    return true
+  })
+})
+
+// ---------- 分页：每页 10 行，在筛选结果上分页 ----------
+const PAGE_SIZE = 10
+const page = ref(1)
+
+// 当前这一页要显示的比赛
+const pagedItems = computed(() => {
+  const start = (page.value - 1) * PAGE_SIZE
+  return visibleItems.value.slice(start, start + PAGE_SIZE)
+})
+
+// 筛选条件变了就回到第 1 页（只盯筛选条件，不盯比赛数据：编辑比赛后重新加载列表时还停在原来那一页）
+watch([activePhase, keyword, timeType, filterRange], () => {
+  page.value = 1
+})
+
+// 比赛变少了、当前页已经不存在时（比如原来在第 3 页，删到只剩 2 页），退回最后一页
+watch(
+  () => visibleItems.value.length,
+  (length) => {
+    const last = Math.max(1, Math.ceil(length / PAGE_SIZE))
+    if (page.value > last) page.value = last
+  },
+)
+
+// 点分页条：翻到那一页，然后回到页面顶部
+function goPage(next) {
+  page.value = next
+  window.scrollTo({ top: 0 })
+}
+
 async function fetchList() {
   listLoading.value = true
   try {
@@ -342,6 +443,26 @@ onMounted(fetchList)
 
 <template>
   <div class="page">
+    <!-- 顶部：按阶段统计。点一块 = 只看这个阶段的比赛 -->
+    <div class="stat-row">
+      <div
+        v-for="stat in STATS"
+        :key="stat.key"
+        class="stat-card"
+        :class="{ 'stat-card--active': activePhase === stat.key }"
+        role="button"
+        tabindex="0"
+        @click="selectStat(stat)"
+        @keydown.enter="selectStat(stat)"
+      >
+        <span class="stat-icon"><el-icon :size="18"><component :is="stat.icon" /></el-icon></span>
+        <div>
+          <div class="stat-num">{{ countPhases(stat.phases) }}</div>
+          <div class="stat-label">{{ stat.label }}</div>
+        </div>
+      </div>
+    </div>
+
     <!-- 列表（创建比赛在单独的页面里） -->
     <el-card class="panel-card" shadow="never">
       <div class="card-header">
@@ -353,7 +474,31 @@ onMounted(fetchList)
           创建比赛
         </el-button>
       </div>
-      <el-table v-loading="listLoading" :data="items" stripe>
+      <!-- 筛选：名称、状态、时间（先选按哪个时间，再选日期范围） -->
+      <div class="filter-bar">
+        <el-input v-model="keyword" class="filter-keyword" placeholder="搜索比赛名称" clearable :prefix-icon="Search" />
+        <el-select v-model="activePhase" class="filter-select" placeholder="全部阶段">
+          <el-option label="全部阶段" value="" />
+          <el-option v-for="ph in PHASES" :key="ph" :label="ph" :value="ph" />
+        </el-select>
+        <el-select v-model="timeType" class="filter-time-type">
+          <el-option v-for="t in TIME_TYPES" :key="t.value" :label="t.label" :value="t.value" />
+        </el-select>
+        <el-date-picker
+          v-model="filterRange"
+          class="filter-date"
+          type="daterange"
+          value-format="YYYY-MM-DD"
+          range-separator="至"
+          start-placeholder="开始日期"
+          end-placeholder="结束日期"
+          clearable
+        />
+        <el-button link type="primary" :disabled="!hasFilter" @click="resetFilters">重置</el-button>
+        <span class="filter-count">共 {{ visibleItems.length }} 场</span>
+      </div>
+
+      <el-table v-loading="listLoading" :data="pagedItems" stripe>
         <el-table-column prop="comp_name" label="竞赛名称" min-width="220" show-overflow-tooltip />
         <el-table-column label="类型" width="110">
           <template #default="{ row }">{{ row.comp_type || '-' }}</template>
@@ -395,6 +540,17 @@ onMounted(fetchList)
           </template>
         </el-table-column>
       </el-table>
+
+      <!-- 分页：筛选结果超过一页（10 条）时才显示 -->
+      <div v-if="visibleItems.length > PAGE_SIZE" class="pagination">
+        <el-pagination
+          :current-page="page"
+          :page-size="PAGE_SIZE"
+          :total="visibleItems.length"
+          layout="prev, pager, next"
+          @current-change="goPage"
+        />
+      </div>
     </el-card>
   </div>
 
@@ -745,7 +901,120 @@ onMounted(fetchList)
 }
 
 .card-header {
-  margin-bottom: 18px;
+  margin-bottom: 14px;
+}
+
+/* ---------- 顶部统计块 ---------- */
+.stat-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+@media (max-width: 1100px) {
+  .stat-row {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.stat-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 20px;
+  cursor: pointer;
+  background: #fff;
+  border-radius: 16px;
+  box-shadow: 0 8px 28px rgba(23, 37, 90, 0.06);
+  transition: transform 0.2s, box-shadow 0.2s;
+}
+
+.stat-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px rgba(23, 37, 90, 0.1);
+}
+
+.stat-icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  color: #6b7280;
+  background: #f3f4f6;
+  border-radius: 13px;
+  flex-shrink: 0;
+}
+
+/* 选中的那一块用蓝色突出 */
+.stat-card--active {
+  background: linear-gradient(135deg, #1d4ed8, #4f46e5);
+  box-shadow: 0 10px 26px rgba(29, 78, 216, 0.28);
+}
+
+.stat-card--active .stat-icon {
+  color: #1d4ed8;
+  background: #fff;
+}
+
+.stat-card--active .stat-num,
+.stat-card--active .stat-label {
+  color: #fff;
+}
+
+.stat-num {
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: #1f2937;
+}
+
+.stat-label {
+  margin-top: 3px;
+  font-size: 12px;
+  color: #9ca3af;
+}
+
+/* ---------- 筛选行 ---------- */
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  background: #f8f9fc;
+  border-radius: 12px;
+}
+
+.filter-keyword {
+  width: 220px;
+}
+
+.filter-select {
+  width: 140px;
+}
+
+.filter-time-type {
+  width: 150px;
+}
+
+.filter-date {
+  width: 260px;
+}
+
+/* 分页：居中，表格下面留一点距离 */
+.pagination {
+  display: flex;
+  justify-content: center;
+  margin-top: 18px;
+}
+
+/* 「共 N 场」靠右显示 */
+.filter-count {
+  margin-left: auto;
+  font-size: 13px;
+  color: #6b7280;
 }
 
 .page-title {
