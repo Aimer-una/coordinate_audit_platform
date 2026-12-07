@@ -1,12 +1,16 @@
 <script setup>
 import { onMounted, ref } from 'vue'
+import { usePagedList } from '@/composables/usePagination'
 import { useRouter } from 'vue-router'
 import { listCompetitions } from '@/api/competition'
 import { listMyTeams } from '@/api/team'
 
 const router = useRouter()
-const loading = ref(false)
-const items = ref([])
+// 每页 6 个卡片（一行 3 个，正好两行）
+const PAGE_SIZE = 6
+// 数据由后端按页返回，每次只取当前页
+const { items, total: pagedTotal, page, loading, go } = usePagedList((paging) => listCompetitions(false, paging), PAGE_SIZE)
+
 // 我所属队伍已关联的比赛 id（用于把“去组队申报”换成“已报名”）
 const appliedCompIds = ref(new Set())
 
@@ -35,17 +39,6 @@ function goDetail(comp) {
   router.push({ path: `/student/competitions/${comp.id}/application` })
 }
 
-async function fetchList() {
-  loading.value = true
-  try {
-    const data = await listCompetitions()
-    items.value = data.items
-  } catch {
-    // 错误提示已在拦截器里弹出
-  } finally {
-    loading.value = false
-  }
-}
 
 async function fetchMyTeams() {
   try {
@@ -57,7 +50,7 @@ async function fetchMyTeams() {
 }
 
 onMounted(() => {
-  fetchList()
+  go(1)
   fetchMyTeams()
 })
 </script>
@@ -110,6 +103,17 @@ onMounted(() => {
           </div>
         </el-card>
       </div>
+    <!-- 分页：每翻一页向后端请求一次 -->
+    <div v-if="pagedTotal > PAGE_SIZE" class="pagination">
+      <el-pagination
+        :current-page="page"
+        :page-size="PAGE_SIZE"
+        :total="pagedTotal"
+        layout="prev, pager, next"
+        :hide-on-single-page="false"
+        @current-change="go"
+      />
+    </div>
     </div>
   </div>
 </template>
@@ -216,5 +220,12 @@ onMounted(() => {
 
 .apply-btn:hover {
   opacity: 0.9;
+}
+
+/* 分页：居中，卡片下面留一点距离 */
+.pagination {
+  display: flex;
+  justify-content: center;
+  margin-top: 22px;
 }
 </style>
