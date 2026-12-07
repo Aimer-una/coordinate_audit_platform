@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import BadRequestError, ForbiddenError, NotFoundError
 from app.modules.competition import repository
 from app.modules.competition.models import Competition
+from app.modules.sys_user.models import SysUser
 from app.modules.competition.schemas import (
     CompetitionCreateRequest,
     CompetitionItem,
@@ -120,7 +121,7 @@ async def update_competition(
 
 async def list_for_user(
     db: AsyncSession,
-    role: str,
+    user: SysUser,
     finished_only: bool = False,
     page: int | None = None,
     page_size: int = 10,
@@ -136,11 +137,11 @@ async def list_for_user(
     if finished_only:
         competitions = await repository.list_finished(db, now, offset, page_size)
         total = await repository.count_finished(db, now) if page is not None else len(competitions)
-    elif role == "admin":
+    elif user.role == "admin":
         competitions = await repository.list_all(db)
         total = len(competitions)
     else:
-        competitions = await repository.list_for_students(db, now, offset, page_size)
+        competitions = await repository.list_for_students(db, now, user.id, offset, page_size)
         total = await repository.count_for_students(db, now) if page is not None else len(competitions)
     return CompetitionListResponse(
         total=total,

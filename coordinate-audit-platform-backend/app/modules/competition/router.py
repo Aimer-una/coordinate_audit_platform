@@ -109,4 +109,4 @@ async def list_competitions(
     """比赛列表：管理员返回全部，其他角色只返回申报期内的开放比赛；
     finished_only=true 时只返回评审已结束的比赛（「比赛排名」入口页用）；
     传 page 时按页返回"""
-    return await service.list_for_user(db, user.role, finished_only, page, page_size)
+    return await service.list_for_user(db, user, finished_only, page, page_size)

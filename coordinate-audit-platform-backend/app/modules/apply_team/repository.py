@@ -49,7 +49,10 @@ async def get_student_user_ids_by_comp(db: AsyncSession, comp_id: int) -> set[in
 async def list_by_user(
     db: AsyncSession, user_id: int, offset: int | None = None, limit: int | None = None
 ) -> list[tuple[ApplyTeam, str]]:
-    """用户所属的全部队伍（含队长/队员/指导老师身份），新队伍在前；传 offset 时只取其中一段"""
+    """用户所属的全部队伍（含队长/队员/指导老师身份）；传 offset 时只取其中一段。
+
+    排序：需要我处理的（草稿 / 被老师退回）在前，其余按最后更新时间新的在前。
+    """
     stmt = (
         select(ApplyTeam, TeamMember.member_role)
         .join(TeamMember, TeamMember.team_id == ApplyTeam.id)
@@ -58,7 +61,12 @@ async def list_by_user(
             TeamMember.is_deleted == 0,
             ApplyTeam.is_deleted == 0,
         )
-        .order_by(ApplyTeam.id.desc())
+        # 需要处理的排前面：apply_status 在这两个状态里时表达式为真（MySQL 里真 = 0 < 1）
+        .order_by(
+            ApplyTeam.apply_status.not_in(["draft", "teacher_reject"]).asc(),
+            ApplyTeam.update_time.desc(),
+            ApplyTeam.id.desc(),
+        )
     )
     if offset is not None:
         stmt = stmt.offset(offset).limit(limit)
