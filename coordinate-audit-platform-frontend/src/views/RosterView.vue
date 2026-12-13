@@ -247,7 +247,7 @@ async function handleImport() {
   importing.value = true
   try {
     importResult.value = await importRosterExcel(importFile.value)
-    if (importResult.errors.length === 0) fetchList() // 导入成功才刷新列表
+    if (importResult.imported > 0) fetchList() // 有新增就刷新列表（填错的行不影响其他行导入）
   } catch {
     // 400（不是模板 / 文件打不开）等错误提示已在拦截器里弹出
   } finally {
@@ -469,7 +469,7 @@ onMounted(async () => {
 
     <div v-if="importFile" class="import-file">已选择：{{ importFile.name }}</div>
 
-    <!-- 导入结果：没有任何一行有问题时显示统计，有问题时逐行列出原因 -->
+    <!-- 导入结果：全部成功时显示统计；有问题的行没导入，逐行列出原因，其余行已经导入 -->
     <div v-if="importResult" class="import-result">
       <template v-if="importResult.errors.length === 0">
         <el-alert type="success" :closable="false">
@@ -482,7 +482,8 @@ onMounted(async () => {
       <template v-else>
         <el-alert type="error" :closable="false">
           <template #title>
-            有 {{ importResult.errors.length }} 行填写有问题，这一份都没有导入。请按下面的提示修改后重新上传
+            Excel 里共 {{ importResult.total }} 人：新增 {{ importResult.imported }} 人，跳过
+            {{ importResult.skipped }} 人（已经在名单里），另有 {{ importResult.errors.length }} 行填写有问题、没有导入。请按下面的提示修改后重新上传
           </template>
         </el-alert>
         <!-- 只把出错的行导出来：改这份小文件比在原文件里一行行找方便，改完直接重新上传 -->

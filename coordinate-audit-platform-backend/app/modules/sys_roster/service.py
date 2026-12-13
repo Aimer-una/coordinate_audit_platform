@@ -46,15 +46,13 @@ async def add_member(db: AsyncSession, req: RosterCreateRequest) -> RosterItem:
 
 
 async def import_excel(db: AsyncSession, file) -> RosterImportResult:
-    """导入名单 Excel：先解析并逐行检查，全部没问题才写库。
+    """导入名单 Excel：先解析并逐行检查，填对的行写入名单，填错的行返回给管理员。
 
-    任何一行有问题 -> 整份不导入，把每一行的原因返回给管理员，改完重新上传。
-    没问题时：已经在名单里的人跳过（不覆盖，他们可能已经注册了账号），其余写入。
+    填错的行不写入，把每一行的原因返回；管理员可以下载出错的行，改完重新上传
+    （那时上次已导入的行会被跳过，不会重复）。已经在名单里的人也跳过，不覆盖，他们可能已经注册了账号。
     """
     content = await _read_upload(file)
     rows, errors = _parse(content)
-    if errors:
-        return RosterImportResult(total=len(rows) + len(errors), imported=0, skipped=0, errors=errors)
 
     skipped = 0
     members: list[SysRoster] = []
@@ -68,7 +66,7 @@ async def import_excel(db: AsyncSession, file) -> RosterImportResult:
     await db.commit()
     logger.info("管理员从 Excel 导入名单：读入 %s 人，新增 %s，跳过 %s", len(rows), len(members), skipped)
     return RosterImportResult(
-        total=len(rows), imported=len(members), skipped=skipped, errors=[]
+        total=len(rows) + len(errors), imported=len(members), skipped=skipped, errors=errors
     )
 
 
