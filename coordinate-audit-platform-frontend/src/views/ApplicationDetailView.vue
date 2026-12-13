@@ -1,8 +1,8 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Lock, UploadFilled } from '@element-plus/icons-vue'
+import { Close, Lock, UploadFilled, Warning } from '@element-plus/icons-vue'
 import {
   downloadEvidenceFile,
   downloadShenbaoDocument,
@@ -207,20 +207,34 @@ async function handleDownload(att) {
   }
 }
 
-// 有未提交的修改时，离开页面（站内跳转 / 关闭标签）前提醒
-onBeforeRouteLeave(async () => {
+// ---------- 离开提示：有未提交的修改时，离开页面前弹窗确认 ----------
+const leaveVisible = ref(false)
+let settleLeave = null // 路由在等这个弹窗的结果：resolve(true) 放行，resolve(false) 留在本页
+
+// 有未提交的修改时，离开页面（站内跳转）前提醒。返回一个 Promise，等用户在弹窗里选
+onBeforeRouteLeave(() => {
   if (!hasChanges.value) return true
-  try {
-    await ElMessageBox.confirm('你有未提交的修改，离开后这些修改会丢失。确定离开？', '未提交的修改', {
-      confirmButtonText: '确定离开',
-      cancelButtonText: '留在此页',
-      type: 'warning',
-    })
-    return true
-  } catch {
-    return false
+  leaveVisible.value = true
+  return new Promise((resolve) => {
+    settleLeave = resolve
+  })
+})
+
+// 弹窗怎么关掉的都算「留在此页」：右上角的 ×、Esc、点遮罩，以及按钮
+watch(leaveVisible, (visible) => {
+  if (!visible && settleLeave) {
+    settleLeave(false)
+    settleLeave = null
   }
 })
+
+function leavePage() {
+  leaveVisible.value = false // 上面的 watch 会把结果告诉路由；这里直接放行，不等动画
+  if (settleLeave) {
+    settleLeave(true)
+    settleLeave = null
+  }
+}
 
 function beforeUnload(e) {
   if (!hasChanges.value) return
@@ -518,6 +532,39 @@ onBeforeUnmount(() => {
         </el-button>
       </div>
     </template>
+    <!-- 离开提示：不用默认的确认框，做成和其它弹窗一致的样子 -->
+    <el-dialog
+      v-model="leaveVisible"
+      class="leave-dialog"
+      width="440px"
+      :show-close="false"
+      align-center
+    >
+      <template #header>
+        <div class="leave-head">
+          <span class="leave-badge"><el-icon :size="22"><Warning /></el-icon></span>
+          <div class="leave-head-text">
+            <div class="leave-title">有修改还没提交</div>
+            <p class="leave-sub">离开后这次改动不会保存</p>
+          </div>
+          <button class="leave-close" type="button" aria-label="留在此页" @click="leaveVisible = false">
+            <el-icon :size="16"><Close /></el-icon>
+          </button>
+        </div>
+      </template>
+
+      <div class="leave-body">
+        <p class="leave-text">
+          你上传的资料或填写的内容还没有提交，现在离开的话这些修改会丢失。
+        </p>
+        <div class="leave-tip">想保留修改，就留在本页点「提交申报」；已经提交过的版本不受影响。</div>
+      </div>
+
+      <template #footer>
+        <button class="leave-btn leave-stay" type="button" @click="leaveVisible = false">留在此页</button>
+        <button class="leave-btn leave-go" type="button" @click="leavePage">放弃修改并离开</button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -768,5 +815,135 @@ onBeforeUnmount(() => {
 .leader-hint {
   font-size: 13px;
   color: #9ca3af;
+}
+
+/* ---------- 离开提示弹窗 ---------- */
+:global(.leave-dialog) {
+  overflow: hidden;
+  border-radius: 20px;
+}
+
+:global(.leave-dialog .el-dialog__header) {
+  padding: 24px 26px 0;
+  margin-right: 0;
+  border-bottom: none;
+}
+
+:global(.leave-dialog .el-dialog__body) {
+  padding: 18px 26px 6px;
+}
+
+:global(.leave-dialog .el-dialog__footer) {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  padding: 16px 26px 24px;
+  border-top: none;
+}
+
+.leave-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+/* 警示用琥珀色：提醒「会丢东西」，和主题蓝区分开 */
+.leave-badge {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 16px;
+  color: #fff;
+  background: linear-gradient(135deg, #f59e0b, #f97316);
+  box-shadow: 0 8px 18px rgba(245, 158, 11, 0.3);
+  flex-shrink: 0;
+}
+
+.leave-head-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.leave-title {
+  font-size: 18px;
+  font-weight: 700;
+  color: #1f2937;
+}
+
+.leave-sub {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: #9ca3af;
+}
+
+.leave-close {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 50%;
+  color: #9ca3af;
+  background: #f3f4f6;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.leave-close:hover {
+  color: #1d4ed8;
+  background: #eef2ff;
+}
+
+.leave-text {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.7;
+  color: #4b5563;
+}
+
+.leave-tip {
+  margin-top: 12px;
+  padding: 10px 14px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #92400e;
+  background: #fffbeb;
+  border-radius: 12px;
+}
+
+.leave-btn {
+  height: 42px;
+  padding: 0 22px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+/* 「留在此页」是不会丢东西的选择，所以做成醒目的主按钮 */
+.leave-stay {
+  color: #fff;
+  border: none;
+  background: linear-gradient(135deg, #1d4ed8, #4f46e5);
+  box-shadow: 0 8px 18px rgba(29, 78, 216, 0.28);
+}
+
+.leave-stay:hover {
+  opacity: 0.92;
+}
+
+/* 「离开」会丢修改：琥珀色描边，看得出是个需要慎重的操作 */
+.leave-go {
+  color: #d97706;
+  background: #fff;
+  border: 1px solid #fcd34d;
+}
+
+.leave-go:hover {
+  color: #b45309;
+  background: #fffbeb;
+  border-color: #f59e0b;
 }
 </style>
