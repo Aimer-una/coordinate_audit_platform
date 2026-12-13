@@ -8,7 +8,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.worksheet.datavalidation import DataValidation
 
-from app.modules.sys_roster.schemas import ACADEMIES, GRADE_YEAR_MESSAGE, GRADE_YEAR_PATTERN
+from app.modules.sys_roster.schemas import ACADEMIES, GRADE_YEAR_MESSAGE, GRADE_YEAR_PATTERN, STUDENT_FIELDS_MESSAGE
 
 # 模板的列。顺序就是 Excel 里的列顺序；表头文字改了的话，旧模板就认不出来了
 HEADERS: tuple[str, ...] = ("学号/工号", "姓名", "人员类型", "学院", "届", "班级")
@@ -38,10 +38,11 @@ def build_template() -> Response:
     tips = [
         ("填写说明", None),
         ("1. 只填「名单」工作表，从第 2 行开始，一行一个人；不要改第一行的表头文字和列的顺序。", None),
-        ("2. 学号/工号、姓名、人员类型、学院是必填的；届和班级选填（教师不用填）。届填 4 位数字的年份，如 2026。", None),
-        ("3. 人员类型只能填「学生」或「教师」，学院要从下拉列表里选。", None),
-        ("4. 已经在名单里的人会被跳过，不会覆盖原来的记录。", None),
-        ("5. 任何一行有问题时整份都不会导入，页面会列出是第几行、什么问题，改好后重新上传。", None),
+        ("2. 学号/工号、姓名、人员类型、学院是必填的。", None),
+        ("3. 人员类型是「学生」时，届和班级也必须填（教师不用填）。届填 4 位数字的年份，如 2026。", None),
+        ("4. 人员类型只能填「学生」或「教师」，学院要从下拉列表里选。", None),
+        ("5. 已经在名单里的人会被跳过，不会覆盖原来的记录。", None),
+        ("6. 填错的行不会导入，页面会列出是第几行、什么问题，还可以把这些行下载成 Excel，改好后重新上传。", None),
         ("", None),
         ("填写示例", "bold"),
         ("学号/工号", None),
@@ -227,6 +228,9 @@ def _check_row(user_no, user_type_text, real_name, academy, grade_year, class_na
         problems.append(GRADE_YEAR_MESSAGE)
     if len(class_name) > 50:
         problems.append("班级超过 50 个字符")
+    # 学生的届和班级必填；教师不用填
+    if user_type_text == "学生" and not (grade_year and class_name):
+        problems.append(STUDENT_FIELDS_MESSAGE)
     return problems
 
 

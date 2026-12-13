@@ -42,23 +42,13 @@ class RegisterRequest(BaseModel):
     activate_code: str = Field(min_length=1, max_length=20, description="管理员发放的激活码")
     password: str = Field(min_length=6, max_length=100)
     phone: str | None = Field(default=None, max_length=20)
-    # 选填：届/班级仅学生填写（老师没有这两个信息）；不填则取名单里登记的值
-    grade_year: str | None = Field(default=None, max_length=10, description="届，如 2026，选填")
-    class_name: str | None = Field(default=None, max_length=50, description="班级，选填")
+    # 届/班级不在注册时填：一律取校内名单里管理员登记的值，避免两处数据不一致
     # 必填：忘记密码时用于接收验证码；类型保留 None 让校验器能给出中文提示
     email: str | None = Field(description="邮箱，忘记密码时接收验证码用")
 
     @field_validator("user_no", "real_name")
     @classmethod
     def strip_text(cls, v: str) -> str:
-        return v.strip()
-
-    @field_validator("grade_year", "class_name")
-    @classmethod
-    def strip_optional(cls, v: str | None) -> str | None:
-        # 空串/纯空格统一归一成 None，库里的语义保持一致
-        if v is None or not v.strip():
-            return None
         return v.strip()
 
     @field_validator("activate_code")

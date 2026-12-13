@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   addRosterMember,
@@ -91,8 +91,23 @@ const addRules = {
   user_type: [{ required: true, message: '请选择用户类型', trigger: 'change' }],
   real_name: [{ required: true, message: '请输入真实姓名', trigger: 'blur' }],
   academy: [{ required: true, message: '请选择学院', trigger: 'change' }],
-  // 届选填，填了必须是 4 位数字的年份（和 Excel 导入是同一条规则）
-  grade_year: [{ pattern: /^\d{4}$/, message: '届只能填 4 位数字的年份，如 2026', trigger: 'blur' }],
+  // 学生的届和班级必填（教师不填）；届还必须是 4 位数字的年份。和 Excel 导入是同样的规则
+  grade_year: [
+    { validator: requiredForStudent('请填写届'), trigger: 'blur' },
+    { pattern: /^\d{4}$/, message: '届只能填 4 位数字的年份，如 2026', trigger: 'blur' },
+  ],
+  class_name: [{ validator: requiredForStudent('请填写班级'), trigger: 'blur' }],
+}
+
+// 「用户类型」选学生时，这个输入框不能为空；选教师时输入框不显示，也不用校验
+function requiredForStudent(message) {
+  return (rule, value, callback) => {
+    if (addForm.user_type === 'student' && !(value || '').trim()) {
+      callback(new Error(message))
+    } else {
+      callback()
+    }
+  }
 }
 
 function openAddDialog() {
@@ -212,6 +227,7 @@ const importDialogVisible = ref(false)
 const importFile = ref(null) // 选中的文件
 const importing = ref(false)
 const importResult = ref(null) // 后端返回的导入结果
+const listOutdated = ref(false) // 这次导入新增了人，列表还没刷新成功
 
 function handleDownloadTemplate() {
   downloadRosterTemplate()
@@ -223,10 +239,21 @@ function handleImportFileChange(uploadFile) {
   importResult.value = null
 }
 
-// 关闭弹窗后清空，下次打开是干净的状态
+// 关闭弹窗：清空内容，下次打开是干净的状态；如果列表还没刷新成功，在这里补一次
 function resetImport() {
   importFile.value = null
   importResult.value = null
+  if (listOutdated.value) refreshListAfterImport()
+}
+
+// 导入新增了人以后刷新列表。弹窗还开着，这次刷新用户看不到，关闭弹窗时列表已经是最新的
+async function refreshListAfterImport() {
+  try {
+    await fetchList()
+    listOutdated.value = false
+  } catch {
+    // 失败了就保持「待刷新」，关闭弹窗时再试一次（错误提示已在拦截器里弹出）
+  }
 }
 
 // 把填错的那几行下载成 Excel
@@ -243,11 +270,27 @@ async function handleDownloadErrors() {
   }
 }
 
+// 当前列表是不是处在「看不到新导入的人」的状态
+const listFiltered = computed(() => Boolean(query.keyword || query.user_type || query.page > 1))
+
+// 导入后想看新导入的人：清空搜索和筛选，回到第 1 页
+function showAllAfterImport() {
+  query.user_type = ''
+  query.keyword = ''
+  query.page = 1
+  importDialogVisible.value = false
+  fetchList()
+}
+
 async function handleImport() {
   importing.value = true
   try {
     importResult.value = await importRosterExcel(importFile.value)
-    if (importResult.imported > 0) fetchList() // 有新增就刷新列表（填错的行不影响其他行导入）
+    // 有新增就刷新列表（填错的行不影响其他行导入）
+    if (importResult.value.imported > 0) {
+      listOutdated.value = true
+      await refreshListAfterImport()
+    }
   } catch {
     // 400（不是模板 / 文件打不开）等错误提示已在拦截器里弹出
   } finally {
@@ -432,10 +475,10 @@ onMounted(async () => {
       <!-- 届和班级只有学生需要填，选「教师」时不显示 -->
       <template v-if="addForm.user_type === 'student'">
         <el-form-item label="届" prop="grade_year">
-          <el-input v-model="addForm.grade_year" maxlength="10" clearable placeholder="选填，如 2026" />
+          <el-input v-model="addForm.grade_year" maxlength="10" clearable placeholder="如 2026" />
         </el-form-item>
-        <el-form-item label="班级">
-          <el-input v-model="addForm.class_name" maxlength="50" placeholder="选填，如 软件1班" />
+        <el-form-item label="班级" prop="class_name">
+          <el-input v-model="addForm.class_name" maxlength="50" placeholder="如 软件1班" />
         </el-form-item>
       </template>
     </el-form>
@@ -496,6 +539,11 @@ onMounted(async () => {
           </li>
         </ul>
       </template>
+      <!-- 列表是按当前筛选条件查的：正在搜索 / 筛选类型 / 不在第 1 页时，新导入的人可能不在这一页里 -->
+      <div v-if="importResult.imported > 0 && listFiltered" class="import-hint">
+        新导入的人排在名单最前面，但当前列表有搜索或筛选条件，可能看不到他们。
+        <el-button link type="primary" @click="showAllAfterImport">查看全部成员</el-button>
+      </div>
     </div>
 
     <template #footer>
@@ -576,6 +624,12 @@ onMounted(async () => {
 
 .import-result {
   margin-top: 14px;
+}
+
+.import-hint {
+  margin-top: 10px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
 }
 
 /* 出错行下载按钮：在提示下面左对齐 */

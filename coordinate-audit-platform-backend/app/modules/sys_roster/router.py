@@ -33,7 +33,7 @@ async def download_template(_admin: AdminUser):
 
 @router.post("/import", response_model=RosterImportResult)
 async def import_members(file: UploadFile, db: DB, _admin: AdminUser):
-    """按模板导入名单（xlsx）。先整体检查，有任何一行有问题就整份不导入，并逐行说明原因"""
+    """按模板导入名单（xlsx）。填对的行导入，填错的行不导入并逐行说明原因"""
     return await service.import_excel(db, file)
 
 

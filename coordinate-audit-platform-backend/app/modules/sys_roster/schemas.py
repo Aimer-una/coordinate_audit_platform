@@ -2,7 +2,7 @@ import re
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 # 固定的学院列表：后端校验和前端下拉（GET /api/roster/academies）共用这一个来源
 ACADEMIES: tuple[str, ...] = (
@@ -19,6 +19,8 @@ ACADEMIES: tuple[str, ...] = (
 # 届的格式：4 位数字的年份（如 2026）。手动录入和 Excel 导入共用这一条规则
 GRADE_YEAR_PATTERN = r"^\d{4}$"
 GRADE_YEAR_MESSAGE = "届只能填 4 位数字的年份，如 2026"
+# 学生的届和班级必填（手动录入和 Excel 导入共用这一条提示）
+STUDENT_FIELDS_MESSAGE = "学生必须填写届和班级"
 
 
 class AcademyResponse(BaseModel):
@@ -34,8 +36,8 @@ class RosterCreateRequest(BaseModel):
     user_type: Literal["student", "teacher"]
     real_name: str = Field(max_length=30)
     academy: str | None = Field(description="学院，注册时带到账号里")
-    grade_year: str | None = Field(default=None, description="届，如 2026；教师不填")
-    class_name: str | None = Field(default=None, max_length=50, description="班级；教师不填")
+    grade_year: str | None = Field(default=None, description="届，如 2026；学生必填，教师不填")
+    class_name: str | None = Field(default=None, max_length=50, description="班级；学生必填，教师不填")
 
     @field_validator("user_no", "real_name")
     @classmethod
@@ -68,6 +70,13 @@ class RosterCreateRequest(BaseModel):
         if v is not None and not re.fullmatch(GRADE_YEAR_PATTERN, v):
             raise ValueError(GRADE_YEAR_MESSAGE)
         return v
+
+    @model_validator(mode="after")
+    def check_student_fields(self):
+        # 学生的届和班级必填：注册时账号上的届/班级直接取名单里的值，这里缺了账号上就是空的
+        if self.user_type == "student" and not (self.grade_year and self.class_name):
+            raise ValueError(STUDENT_FIELDS_MESSAGE)
+        return self
 
 
 class RosterUpdateRequest(RosterCreateRequest):
@@ -107,7 +116,7 @@ class ImportRowError(BaseModel):
 
 
 class RosterImportResult(BaseModel):
-    """Excel 导入的结果。有任何一行有问题时整份都不导入（imported 和 skipped 都是 0）"""
+    """Excel 导入的结果。填错的行不导入，imported / skipped 只统计填对的行"""
 
     total: int # Excel 里一共读到了多少人（不含表头和空行）
     imported: int
