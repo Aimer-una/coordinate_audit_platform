@@ -1,5 +1,6 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { Calendar, Clock, EditPen, List, Promotion } from '@element-plus/icons-vue'
 import { usePagedList } from '@/composables/usePagination'
 import { useRouter } from 'vue-router'
 import { listCompetitions } from '@/api/competition'
@@ -8,8 +9,32 @@ import { listMyTeams } from '@/api/team'
 const router = useRouter()
 // 每页 6 个卡片（一行 3 个，正好两行）
 const PAGE_SIZE = 12 // 一页 12 场：宽屏 4 列 3 行（或 3 列 4 行），正好铺满一屏
+// 顶部四块 + 全部：按阶段筛选。key 就是阶段名，'' 表示全部
+const STATS = [
+  { key: '', label: '全部比赛', icon: List },
+  { key: '报名中', label: '报名中', icon: Promotion },
+  { key: '评审中', label: '评审中', icon: EditPen },
+  { key: '待评审', label: '待评审', icon: Clock },
+  { key: '未开始', label: '未开始', icon: Calendar },
+]
+const activePhase = ref('') // 当前看哪个阶段，'' = 全部
+const phaseCounts = ref({}) // 各阶段各有多少场（后端按全部比赛算，不随筛选变化）
+
+// 点顶部统计块：只看这个阶段，回到第 1 页
+function selectStat(stat) {
+  if (activePhase.value === stat.key) return
+  activePhase.value = stat.key
+  go(1)
+}
+
 // 数据由后端按页返回，每次只取当前页
-const { items, total: pagedTotal, page, loading, go } = usePagedList((paging) => listCompetitions(false, paging), PAGE_SIZE)
+const { items, total: pagedTotal, page, loading, go } = usePagedList((paging) => {
+  // 阶段是 '' 时不传这个参数，后端就返回全部
+  return listCompetitions(false, paging, { phase: activePhase.value || undefined }).then((data) => {
+    phaseCounts.value = data.phase_counts || {}
+    return data
+  })
+}, PAGE_SIZE)
 
 // 我所属队伍已关联的比赛 id（用于把“去组队申报”换成“已报名”）
 const appliedCompIds = ref(new Set())
@@ -26,6 +51,9 @@ const PHASE = {
 }
 
 const formatTime = (v) => (v ? v.replace('T', ' ').slice(0, 16) : '')
+
+// 「全部比赛」的数量 = 四个阶段加起来
+const totalOfAll = computed(() => Object.values(phaseCounts.value).reduce((sum, n) => sum + n, 0))
 
 // 只有“报名中”的比赛能去建队申报；已报名过的显示“已报名”
 const canApply = (c) => c.phase === '报名中' && !appliedCompIds.value.has(c.id)
@@ -64,8 +92,28 @@ onMounted(() => {
       </div>
     </div>
 
+    <!-- 顶部：按阶段统计。点一块 = 只看这个阶段的比赛 -->
+    <div class="stat-row">
+      <div
+        v-for="stat in STATS"
+        :key="stat.key"
+        class="stat-card"
+        :class="{ 'stat-card--active': activePhase === stat.key }"
+        role="button"
+        tabindex="0"
+        @click="selectStat(stat)"
+        @keydown.enter="selectStat(stat)"
+      >
+        <span class="stat-icon"><el-icon :size="18"><component :is="stat.icon" /></el-icon></span>
+        <div>
+          <div class="stat-num">{{ stat.key ? phaseCounts[stat.key] || 0 : totalOfAll }}</div>
+          <div class="stat-label">{{ stat.label }}</div>
+        </div>
+      </div>
+    </div>
+
     <div v-loading="loading" class="list-area">
-      <el-empty v-if="!loading && items.length === 0" description="暂无可参加的比赛" />
+      <el-empty v-if="!loading && items.length === 0" :description="activePhase ? `暂时没有${activePhase}的比赛` : '暂无可参加的比赛'" />
 
       <div v-else class="comp-grid">
         <el-card
@@ -121,6 +169,77 @@ onMounted(() => {
 <style scoped>
 .page-header {
   margin-bottom: 18px;
+}
+
+/* ---------- 顶部阶段筛选块 ---------- */
+.stat-row {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+@media (max-width: 1100px) {
+  .stat-row {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+.stat-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  cursor: pointer;
+  background: #fff;
+  border-radius: 16px;
+  box-shadow: 0 8px 28px rgba(23, 37, 90, 0.06);
+  transition: transform 0.2s, box-shadow 0.2s;
+}
+
+.stat-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px rgba(23, 37, 90, 0.1);
+}
+
+.stat-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  color: #6b7280;
+  background: #f3f4f6;
+  border-radius: 12px;
+  flex-shrink: 0;
+}
+
+/* 选中的那一块用蓝色突出 */
+.stat-card--active {
+  background: linear-gradient(135deg, #1d4ed8, #4f46e5);
+  box-shadow: 0 10px 26px rgba(29, 78, 216, 0.28);
+}
+
+.stat-card--active .stat-icon {
+  color: #1d4ed8;
+  background: #fff;
+}
+
+.stat-card--active .stat-num,
+.stat-card--active .stat-label {
+  color: #fff;
+}
+
+.stat-num {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: #1f2937;
+}
+
+.stat-label {
+  margin-top: 3px;
+  font-size: 12px;
+  color: #9ca3af;
 }
 
 .page-title {

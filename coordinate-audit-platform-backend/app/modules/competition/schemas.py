@@ -88,3 +88,5 @@ class CompetitionListResponse(BaseModel):
 
     total: int
     items: list[CompetitionItem]
+    # 学生/老师列表专用：各阶段各有多少场（报名中 / 评审中 / 待评审 / 未开始）。其它情况是空的
+    phase_counts: dict[str, int] = Field(default_factory=dict)

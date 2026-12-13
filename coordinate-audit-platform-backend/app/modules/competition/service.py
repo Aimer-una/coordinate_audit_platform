@@ -125,15 +125,17 @@ async def list_for_user(
     finished_only: bool = False,
     page: int | None = None,
     page_size: int = 10,
+    phase: str | None = None,
 ) -> CompetitionListResponse:
     """比赛列表：管理员看全部，学生等角色看除“已结束/草稿/手动关闭”外的比赛。
 
     finished_only=True 时只返回评审已结束的比赛（「比赛排名」入口页用）。
     传了 page 就按页返回（第 page 页，每页 page_size 条，total 是筛选后的总数）；
-    不传则返回全部。
+    不传则返回全部。phase 传阶段名（报名中 / 评审中 / 待评审 / 未开始）就只返回这个阶段的比赛。
     """
     now = datetime.now()
     offset = (page - 1) * page_size if page is not None else None
+    phase_counts: dict[str, int] = {}
     if finished_only:
         competitions = await repository.list_finished(db, now, offset, page_size)
         total = await repository.count_finished(db, now) if page is not None else len(competitions)
@@ -141,9 +143,12 @@ async def list_for_user(
         competitions = await repository.list_all(db)
         total = len(competitions)
     else:
-        competitions = await repository.list_for_students(db, now, user.id, offset, page_size)
-        total = await repository.count_for_students(db, now) if page is not None else len(competitions)
+        competitions = await repository.list_for_students(db, now, user.id, offset, page_size, phase)
+        total = await repository.count_for_students(db, now, phase) if page is not None else len(competitions)
+        # 各阶段的数量始终按全部可见的比赛算，不随当前选中的阶段变化
+        phase_counts = await repository.count_students_by_phase(db, now)
     return CompetitionListResponse(
         total=total,
         items=[CompetitionItem.model_validate(c) for c in competitions],
+        phase_counts=phase_counts,
     )

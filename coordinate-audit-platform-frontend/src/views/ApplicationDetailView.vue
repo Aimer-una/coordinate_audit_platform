@@ -1,8 +1,8 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { Close, Lock, UploadFilled, Warning } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import { Close, InfoFilled, Lock, UploadFilled, Warning } from '@element-plus/icons-vue'
 import {
   downloadEvidenceFile,
   downloadShenbaoDocument,
@@ -151,18 +151,9 @@ async function handleSubmitApplication() {
     ElMessage.warning('申报书是必传的，请先选择申报书文件')
     return
   }
-  // 只有一次点击“提交”才会真正落库，所以这里把最终内容讲清楚
-  const shenbaoDesc = pickedShenbao.value ? `更换为新文件` : `沿用当前文件`
-  const evidenceDesc = `保留现有 ${shownZuozheng.value.length} 份${
-    pendingEvidence.value.length ? `，新增 ${pendingEvidence.value.length} 份` : ''
-  }`
-  const msg = `即将${isRejected.value ? '重新' : ''}提交：申报书（${shenbaoDesc}），佐证材料（${evidenceDesc}）。提交后生成新的版本，队伍申报状态变为「已提交」，确认？`
+  // 只有一次点击“提交”才会真正落库，所以先把最终内容列给用户确认
   try {
-    await ElMessageBox.confirm(msg, isRejected.value ? '重新提交申报' : '提交申报', {
-      confirmButtonText: isRejected.value ? '重新提交' : '提交申报',
-      cancelButtonText: '再检查一下',
-      type: 'info',
-    })
+    await confirmSubmit()
   } catch {
     return
   }
@@ -204,6 +195,47 @@ async function handleDownload(att) {
     ElMessage.error(e.message)
   } finally {
     downloadingId.value = null
+  }
+}
+
+// ---------- 提交确认：把这次提交的内容列清楚，用户确认后才真正提交 ----------
+const submitVisible = ref(false)
+
+// 这次提交的内容：申报书是换新的还是沿用，佐证材料保留几份、新增几份
+const submitRows = computed(() => [
+  { label: '申报书', value: pickedShenbao.value ? '更换为新文件' : '沿用当前文件', changed: Boolean(pickedShenbao.value) },
+  {
+    label: '佐证材料',
+    value: pendingEvidence.value.length
+      ? `保留现有 ${shownZuozheng.value.length} 份，新增 ${pendingEvidence.value.length} 份`
+      : `保留现有 ${shownZuozheng.value.length} 份`,
+    changed: Boolean(pendingEvidence.value.length),
+  },
+])
+
+// 返回一个 Promise：点「提交」时 resolve，关掉弹窗（再检查一下 / × / Esc / 遮罩）时 reject
+function confirmSubmit() {
+  submitVisible.value = true
+  return new Promise((resolve, reject) => {
+    settleSubmit = { resolve, reject }
+  })
+}
+
+let settleSubmit = null
+
+watch(submitVisible, (visible) => {
+  if (!visible && settleSubmit) {
+    settleSubmit.reject()
+    settleSubmit = null
+  }
+})
+
+function acceptSubmit() {
+  const settle = settleSubmit
+  submitVisible.value = false
+  if (settle) {
+    settle.resolve()
+    settleSubmit = null
   }
 }
 
@@ -532,6 +564,47 @@ onBeforeUnmount(() => {
         </el-button>
       </div>
     </template>
+    <!-- 提交确认：把这次提交的内容列出来，确认后才提交 -->
+    <el-dialog
+      v-model="submitVisible"
+      class="submit-dialog"
+      width="460px"
+      :show-close="false"
+      align-center
+    >
+      <template #header>
+        <div class="leave-head">
+          <span class="submit-badge"><el-icon :size="22"><UploadFilled /></el-icon></span>
+          <div class="leave-head-text">
+            <div class="leave-title">{{ isRejected ? '重新提交申报' : '提交申报' }}</div>
+            <p class="leave-sub">提交后由指导老师审核</p>
+          </div>
+          <button class="leave-close" type="button" aria-label="再检查一下" @click="submitVisible = false">
+            <el-icon :size="16"><Close /></el-icon>
+          </button>
+        </div>
+      </template>
+
+      <div class="submit-body">
+        <div class="submit-row" v-for="row in submitRows" :key="row.label">
+          <span class="submit-label">{{ row.label }}</span>
+          <span class="submit-value">{{ row.value }}</span>
+          <span v-if="row.changed" class="submit-changed">有改动</span>
+        </div>
+        <div class="submit-tip">
+          <el-icon :size="15"><InfoFilled /></el-icon>
+          提交后会生成新的版本，队伍申报状态变为「已提交」
+        </div>
+      </div>
+
+      <template #footer>
+        <button class="leave-btn submit-cancel" type="button" @click="submitVisible = false">再检查一下</button>
+        <button class="leave-btn leave-stay" type="button" @click="acceptSubmit">
+          {{ isRejected ? '重新提交' : '提交申报' }}
+        </button>
+      </template>
+    </el-dialog>
+
     <!-- 离开提示：不用默认的确认框，做成和其它弹窗一致的样子 -->
     <el-dialog
       v-model="leaveVisible"
@@ -945,5 +1018,107 @@ onBeforeUnmount(() => {
   color: #b45309;
   background: #fffbeb;
   border-color: #f59e0b;
+}
+
+/* ---------- 提交确认弹窗（和离开提示共用头部、按钮的样式） ---------- */
+:global(.submit-dialog) {
+  overflow: hidden;
+  border-radius: 20px;
+}
+
+:global(.submit-dialog .el-dialog__header) {
+  padding: 24px 26px 0;
+  margin-right: 0;
+  border-bottom: none;
+}
+
+:global(.submit-dialog .el-dialog__body) {
+  padding: 18px 26px 6px;
+}
+
+:global(.submit-dialog .el-dialog__footer) {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  padding: 16px 26px 24px;
+  border-top: none;
+}
+
+.submit-badge {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 16px;
+  color: #fff;
+  background: linear-gradient(135deg, #1d4ed8, #4f46e5);
+  box-shadow: 0 8px 18px rgba(29, 78, 216, 0.28);
+  flex-shrink: 0;
+}
+
+/* 这次提交的内容：一行一项 */
+.submit-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  background: #f9fafb;
+  border-radius: 12px;
+}
+
+.submit-row + .submit-row {
+  margin-top: 8px;
+}
+
+.submit-label {
+  flex-shrink: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #374151;
+}
+
+.submit-value {
+  flex: 1;
+  font-size: 14px;
+  color: #6b7280;
+}
+
+/* 这次有改动的项旁边的小标记 */
+.submit-changed {
+  padding: 2px 10px;
+  font-size: 12px;
+  color: #3730a3;
+  background: #eef2ff;
+  border-radius: 999px;
+}
+
+.submit-tip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 10px 14px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #3730a3;
+  background: #eef2ff;
+  border-radius: 12px;
+}
+
+.submit-tip .el-icon {
+  flex-shrink: 0;
+  color: #4f46e5;
+}
+
+.submit-cancel {
+  color: #4b5563;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+}
+
+.submit-cancel:hover {
+  color: #1d4ed8;
+  background: #eef2ff;
+  border-color: #dbe0fe;
 }
 </style>
