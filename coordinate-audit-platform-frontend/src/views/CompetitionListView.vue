@@ -7,7 +7,7 @@ import { listMyTeams } from '@/api/team'
 
 const router = useRouter()
 // 每页 6 个卡片（一行 3 个，正好两行）
-const PAGE_SIZE = 6
+const PAGE_SIZE = 12 // 一页 12 场：宽屏 4 列 3 行（或 3 列 4 行），正好铺满一屏
 // 数据由后端按页返回，每次只取当前页
 const { items, total: pagedTotal, page, loading, go } = usePagedList((paging) => listCompetitions(false, paging), PAGE_SIZE)
 
