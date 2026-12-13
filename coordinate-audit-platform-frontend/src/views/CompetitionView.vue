@@ -348,6 +348,13 @@ const STATS = [
   { key: '已结束', phases: ['已结束', '已关闭'], label: '已结束', icon: CircleCheck },
 ]
 const PHASES = ['未发布', '未开始', '报名中', '待评审', '评审中', '已结束', '已关闭']
+// 列表的排列顺序：正在进行的在前，还没发布的草稿在后。同一阶段内保持接口返回的顺序
+const PHASE_ORDER = ['报名中', '评审中', '待评审', '已结束', '已关闭', '未发布', '未开始']
+const phaseRank = (phase) => {
+  const i = PHASE_ORDER.indexOf(phase)
+  // 不认识的阶段排到最后
+  return i === -1 ? PHASE_ORDER.length : i
+}
 // 时间筛选可以按哪几种时间来筛
 const TIME_TYPES = [
   { value: 'end_time', label: '申报截止时间' },
@@ -384,7 +391,8 @@ function resetFilters() {
 const visibleItems = computed(() => {
   const word = keyword.value.trim().toLowerCase()
   const [start, end] = filterRange.value || []
-  return items.value.filter((c) => {
+  return items.value
+    .filter((c) => {
     if (activePhase.value && c.phase !== activePhase.value) return false
     if (word && !c.comp_name.toLowerCase().includes(word)) return false
     // 时间在接口里是 2026-12-07T10:00:00 这种格式，取前 10 位就是日期；没填这个时间的比赛筛不出来
@@ -394,6 +402,8 @@ const visibleItems = computed(() => {
     }
     return true
   })
+    // 按阶段排：报名中 → 评审中 → 待评审 → 已结束 → …（只排这份筛选结果，不动原数组）
+    .sort((a, b) => phaseRank(a.phase) - phaseRank(b.phase))
 })
 
 // ---------- 分页：每页 10 行，在筛选结果上分页 ----------
