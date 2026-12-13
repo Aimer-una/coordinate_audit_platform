@@ -1,6 +1,7 @@
 import logging
 from datetime import datetime, timedelta
 
+from fastapi import Response
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -50,18 +51,10 @@ async def import_excel(db: AsyncSession, file) -> RosterImportResult:
     任何一行有问题 -> 整份不导入，把每一行的原因返回给管理员，改完重新上传。
     没问题时：已经在名单里的人跳过（不覆盖，他们可能已经注册了账号），其余写入。
     """
-    if file.size is not None and file.size > excel.MAX_FILE_BYTES:
-        raise BadRequestError("文件太大，请确认上传的是填写好的名单模板（不超过 5 MB）")
-    content = await file.read()
-    if len(content) > excel.MAX_FILE_BYTES:
-        raise BadRequestError("文件太大，请确认上传的是填写好的名单模板（不超过 5 MB）")
-    try:
-        rows, errors = excel.parse_workbook(content)
-    except ValueError as e:
-        # 文件打不开 / 表头和模板不一致
-        raise BadRequestError(str(e)) from e
+    content = await _read_upload(file)
+    rows, errors = _parse(content)
     if errors:
-        return RosterImportResult(total=len(rows), imported=0, skipped=0, errors=errors)
+        return RosterImportResult(total=len(rows) + len(errors), imported=0, skipped=0, errors=errors)
 
     skipped = 0
     members: list[SysRoster] = []
@@ -77,6 +70,33 @@ async def import_excel(db: AsyncSession, file) -> RosterImportResult:
     return RosterImportResult(
         total=len(rows), imported=len(members), skipped=skipped, errors=[]
     )
+
+
+async def export_error_rows(file) -> Response:
+    """导出导入时填错的行：管理员点「下载出错的行」时调用，把刚才那份文件再传上来一次"""
+    content = await _read_upload(file)
+    _rows, errors = _parse(content)
+    if not errors:
+        raise BadRequestError("这份文件没有填错的行，可以直接导入")
+    return excel.build_error_report(content, errors)
+
+
+async def _read_upload(file) -> bytes:
+    """读出上传的 Excel 文件内容，顺便检查大小"""
+    if file.size is not None and file.size > excel.MAX_FILE_BYTES:
+        raise BadRequestError("文件太大，请确认上传的是填写好的名单模板（不超过 5 MB）")
+    content = await file.read()
+    if len(content) > excel.MAX_FILE_BYTES:
+        raise BadRequestError("文件太大，请确认上传的是填写好的名单模板（不超过 5 MB）")
+    return content
+
+
+def _parse(content: bytes) -> tuple[list[dict], list[dict]]:
+    """解析并检查一份名单 Excel。文件打不开 / 表头和模板不一致时转成 400"""
+    try:
+        return excel.parse_workbook(content)
+    except ValueError as e:
+        raise BadRequestError(str(e)) from e
 
 
 async def page_members(

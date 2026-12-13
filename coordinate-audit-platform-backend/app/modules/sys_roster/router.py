@@ -37,6 +37,15 @@ async def import_members(file: UploadFile, db: DB, _admin: AdminUser):
     return await service.import_excel(db, file)
 
 
+@router.post("/import/errors")
+async def download_import_errors(file: UploadFile, _admin: AdminUser):
+    """把导入时填错的那几行单独做成一份 Excel（xlsx）：这些行原样保留，最后加一列「错误原因」。
+
+    管理员改完这份文件后可以直接重新上传。
+    """
+    return await service.export_error_rows(file)
+
+
 @router.get("", response_model=RosterPageResponse)
 async def list_roster(
     db: DB,

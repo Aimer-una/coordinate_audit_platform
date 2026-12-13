@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 from typing import Literal
 
@@ -15,6 +16,11 @@ ACADEMIES: tuple[str, ...] = (
 )
 
 
+# 届的格式：4 位数字的年份（如 2026）。手动录入和 Excel 导入共用这一条规则
+GRADE_YEAR_PATTERN = r"^\d{4}$"
+GRADE_YEAR_MESSAGE = "届只能填 4 位数字的年份，如 2026"
+
+
 class AcademyResponse(BaseModel):
     """可选学院列表"""
 
@@ -28,7 +34,7 @@ class RosterCreateRequest(BaseModel):
     user_type: Literal["student", "teacher"]
     real_name: str = Field(max_length=30)
     academy: str | None = Field(description="学院，注册时带到账号里")
-    grade_year: str | None = Field(default=None, max_length=10, description="届，如 2026；教师不填")
+    grade_year: str | None = Field(default=None, description="届，如 2026；教师不填")
     class_name: str | None = Field(default=None, max_length=50, description="班级；教师不填")
 
     @field_validator("user_no", "real_name")
@@ -54,6 +60,14 @@ class RosterCreateRequest(BaseModel):
     def check_optional_text(cls, v: str | None) -> str | None:
         # 选填项：只有空格的当作没填（存成 null，列表里显示成 -）
         return v.strip() or None if v is not None else None
+
+    @field_validator("grade_year")
+    @classmethod
+    def check_grade_year(cls, v: str | None) -> str | None:
+        # 填了就必须是 4 位数字，避免「2026 届」「26届」这些写法混进名单
+        if v is not None and not re.fullmatch(GRADE_YEAR_PATTERN, v):
+            raise ValueError(GRADE_YEAR_MESSAGE)
+        return v
 
 
 class RosterUpdateRequest(RosterCreateRequest):

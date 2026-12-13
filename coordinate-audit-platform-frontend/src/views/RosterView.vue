@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   addRosterMember,
   deleteRosterMember,
+  downloadRosterImportErrors,
   downloadRosterTemplate,
   genActivateCode,
   getAcademies,
@@ -90,6 +91,8 @@ const addRules = {
   user_type: [{ required: true, message: '请选择用户类型', trigger: 'change' }],
   real_name: [{ required: true, message: '请输入真实姓名', trigger: 'blur' }],
   academy: [{ required: true, message: '请选择学院', trigger: 'change' }],
+  // 届选填，填了必须是 4 位数字的年份（和 Excel 导入是同一条规则）
+  grade_year: [{ pattern: /^\d{4}$/, message: '届只能填 4 位数字的年份，如 2026', trigger: 'blur' }],
 }
 
 function openAddDialog() {
@@ -224,6 +227,20 @@ function handleImportFileChange(uploadFile) {
 function resetImport() {
   importFile.value = null
   importResult.value = null
+}
+
+// 把填错的那几行下载成 Excel
+const errorDownloading = ref(false)
+
+async function handleDownloadErrors() {
+  errorDownloading.value = true
+  try {
+    await downloadRosterImportErrors(importFile.value)
+  } catch (e) {
+    ElMessage.error(e.message || '下载失败，请稍后重试')
+  } finally {
+    errorDownloading.value = false
+  }
 }
 
 async function handleImport() {
@@ -414,8 +431,8 @@ onMounted(async () => {
       </el-form-item>
       <!-- 届和班级只有学生需要填，选「教师」时不显示 -->
       <template v-if="addForm.user_type === 'student'">
-        <el-form-item label="届">
-          <el-input v-model="addForm.grade_year" maxlength="10" placeholder="选填，如 2026" />
+        <el-form-item label="届" prop="grade_year">
+          <el-input v-model="addForm.grade_year" maxlength="10" clearable placeholder="选填，如 2026" />
         </el-form-item>
         <el-form-item label="班级">
           <el-input v-model="addForm.class_name" maxlength="50" placeholder="选填，如 软件1班" />
@@ -468,6 +485,10 @@ onMounted(async () => {
             有 {{ importResult.errors.length }} 行填写有问题，这一份都没有导入。请按下面的提示修改后重新上传
           </template>
         </el-alert>
+        <!-- 只把出错的行导出来：改这份小文件比在原文件里一行行找方便，改完直接重新上传 -->
+        <el-button class="error-download" :icon="'Download'" :loading="errorDownloading" @click="handleDownloadErrors">
+          下载出错的行（Excel）
+        </el-button>
         <ul class="import-errors">
           <li v-for="e in importResult.errors" :key="e.row">
             <span class="error-row">第 {{ e.row }} 行</span>{{ e.reason }}
@@ -554,6 +575,11 @@ onMounted(async () => {
 
 .import-result {
   margin-top: 14px;
+}
+
+/* 出错行下载按钮：在提示下面左对齐 */
+.error-download {
+  margin-top: 10px;
 }
 
 .import-errors {
