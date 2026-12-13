@@ -52,6 +52,10 @@ class MyTeamItem(BaseModel):
     comp_id: int | None
     comp_name: str | None
     comp_phase: str | None
+    # 被指导老师驳回时的理由（只有 apply_status 为 teacher_reject 时有值）
+    reject_reason: str | None = None
+    # 比赛评审结束后这支队伍的最终分数（各评委总分取平均）；评审没结束时为 None
+    final_score: float | None = None
     members: list[MyTeamMemberItem]
 
 

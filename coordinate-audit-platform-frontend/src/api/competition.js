@@ -33,9 +33,10 @@ export const submitTeamScores = (compId, teamId, scores) =>
 
 /** 比赛列表：管理员返回全部，学生只返回申报期内的开放比赛；
  *  finishedOnly=true 时只返回评审已结束的比赛（「比赛排名」入口页用） */
-/** 传 paging = { page, page_size } 时按页返回；不传则返回全部 */
-export const listCompetitions = (finishedOnly = false, paging) =>
-  request.get('/competitions', { params: { finished_only: finishedOnly, ...paging } })
+/** 传 paging = { page, page_size } 时按页返回；不传则返回全部。
+ *  extra = { phase } 时只看这个阶段（报名中 / 评审中 / 待评审 / 未开始） */
+export const listCompetitions = (finishedOnly = false, paging, extra) =>
+  request.get('/competitions', { params: { finished_only: finishedOnly, ...paging, ...extra } })
 
 /** 评审已结束的比赛（「比赛排名」入口页） */
 export const listFinishedCompetitions = (paging) => listCompetitions(true, paging)

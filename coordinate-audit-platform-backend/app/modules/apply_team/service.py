@@ -19,6 +19,7 @@ from app.modules.apply_team import repository
 from app.modules.apply_team.models import ApplyTeam
 from app.modules.message import repository as message_repository
 from app.modules.message.schemas import TeamInviteItem
+from app.modules.review_score import service as score_service
 from app.modules.apply_team.schemas import (
     ApplicationShenbaoItem,
     ApplicationTeamItem,
@@ -169,6 +170,10 @@ async def validate_member_accounts(db: AsyncSession, member_ids: list[int], teac
             raise BadRequestError(f"{t.real_name}（{t.username}）不是可担任指导老师的教师账号")
 
 
+# 比赛到了这两个阶段就算评审结束（和排行榜的规则一致）
+FINISHED_PHASES = ("已结束", "已关闭")
+
+
 async def list_my_teams(
     db: AsyncSession, user: SysUser, page: int | None = None, page_size: int = 10
 ) -> list[MyTeamItem] | MyTeamPageResponse:
@@ -193,6 +198,13 @@ async def list_my_teams(
             comp_ids.append(team.comp_id)
     users = {u.id: u.real_name for u in await user_repository.get_by_ids(db, list(all_user_ids))}
 
+    # 已评审结束的比赛：把各队最终分数查出来，卡片上直接显示（算法和排行榜一致）
+    final_scores: dict[int, dict[int, float]] = {}
+    for comp_id in set(comp_ids):
+        comp = await competition_repository.get_by_id(db, comp_id)
+        if comp is not None and comp.phase in FINISHED_PHASES:
+            final_scores[comp_id] = await score_service.final_scores_by_team(db, comp_id)
+
     items: list[MyTeamItem] = []
     for team, my_role in pairs:
         members = members_by_team[team.id]
@@ -206,6 +218,11 @@ async def list_my_teams(
                 comp_id=team.comp_id,
                 comp_name=comp.comp_name if comp is not None else None,
                 comp_phase=comp.phase if comp is not None else None,
+                reject_reason=team.reject_reason,
+                # 没通过申报的队伍不会被评审，也就没有分数
+                final_score=(
+                    final_scores.get(team.comp_id, {}).get(team.id) if team.apply_status == "teacher_pass" else None
+                ),
                 members=[
                     MyTeamMemberItem(
                         user_id=m.user_id,

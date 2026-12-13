@@ -242,6 +242,54 @@ def _rank_teams(items: list[RankingTeamItem]) -> None:
     items.sort(key=lambda item: (item.rank is None, item.rank or 0))
 
 
+def _judge_totals(rows) -> tuple[dict, dict]:
+    """把每条打分记录加成「某评委给某支队伍的总分」：
+    totals[(队伍, 评委)] 是分数和，counts 是打了几个指标
+    """
+    totals: dict[tuple[int, int], Decimal] = {}
+    counts: dict[tuple[int, int], int] = {}
+    for row in rows:
+        key = (row.team_id, row.judge_user_id)
+        totals[key] = totals.get(key, Decimal("0")) + Decimal(str(row.score))
+        counts[key] = counts.get(key, 0) + 1
+    return totals, counts
+
+
+def _final_score(team_id: int, totals: dict, counts: dict, criteria_count: int, judge_ids: list[int]) -> float | None:
+    """一支队伍的最终分数：各评委总分的平均值，四舍五入保留两位小数。
+
+    评委每项指标都打了才算一个有效总分，漏评的评委不参与平均；一个有效总分都没有时返回 None。
+    排行榜和「我的队伍」用的都是这一个算法。
+    """
+    valid_totals: list[Decimal] = []
+    for judge_id in judge_ids:
+        key = (team_id, judge_id)
+        # 指标一项都没打的不算；打了但没打全的也不算一个有效总分
+        if criteria_count and counts.get(key, 0) == criteria_count:
+            valid_totals.append(totals[key])
+    if not valid_totals:
+        return None
+    average = sum(valid_totals, Decimal("0")) / len(valid_totals)
+    return float(average.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
+async def final_scores_by_team(db: AsyncSession, comp_id: int) -> dict[int, float]:
+    """某场比赛里每支队伍的最终分数 {队伍 id: 分数}。没有有效总分的队伍不在返回里。
+
+    「我的队伍」在比赛评审结束后显示队伍总分用；算法和排行榜一致。
+    """
+    criteria = await criterion_repository.list_by_comp(db, comp_id)
+    rows = await repository.list_comp_scores(db, comp_id)
+    totals, counts = _judge_totals(rows)
+    judge_ids = sorted({judge for _, judge in totals})
+    scores: dict[int, float] = {}
+    for team_id in sorted({team for team, _ in totals}):
+        score = _final_score(team_id, totals, counts, len(criteria), judge_ids)
+        if score is not None:
+            scores[team_id] = score
+    return scores
+
+
 async def get_ranking(db: AsyncSession, user: SysUser, comp_id: int) -> CompetitionRankingResponse:
     """某场比赛的排行榜。
 
@@ -261,14 +309,8 @@ async def get_ranking(db: AsyncSession, user: SysUser, comp_id: int) -> Competit
     judges = await judge_repository.list_by_comp(db, comp_id)
     rows = await repository.list_comp_scores(db, comp_id)
 
-    # 先把每条打分记录加成「某评委给某支队伍的总分」：
-    # totals[(队伍, 评委)] 是分数和，counts 是打了几个指标
-    totals: dict[tuple[int, int], Decimal] = {}
-    counts: dict[tuple[int, int], int] = {}
-    for row in rows:
-        key = (row.team_id, row.judge_user_id)
-        totals[key] = totals.get(key, Decimal("0")) + Decimal(str(row.score))
-        counts[key] = counts.get(key, 0) + 1
+    # 先把每条打分记录加成「某评委给某支队伍的总分」
+    totals, counts = _judge_totals(rows)
 
     # 评委名单：以管理员指定的为准；如果有分数但人已不在名单里（历史数据），也补进来
     judge_ids = [j.judge_user_id for j in judges]
@@ -283,14 +325,11 @@ async def get_ranking(db: AsyncSession, user: SysUser, comp_id: int) -> Competit
     items: list[RankingTeamItem] = []
     for team in teams:
         judge_scores = []
-        valid_totals: list[Decimal] = []
         for judge_id in judge_ids:
             key = (team.id, judge_id)
             # 指标一项都没打的不算；打了但没打全的也不算一个有效总分
             scored = bool(criteria) and counts.get(key, 0) == len(criteria)
             total = totals[key] if scored else None
-            if total is not None:
-                valid_totals.append(total)
             judge_scores.append(
                 JudgeTotalItem(
                     judge_user_id=judge_id,
@@ -299,11 +338,7 @@ async def get_ranking(db: AsyncSession, user: SysUser, comp_id: int) -> Competit
                     scored=scored,
                 )
             )
-        final = None
-        if valid_totals:
-            # 各评委总分取平均，四舍五入保留两位小数
-            average = sum(valid_totals, Decimal("0")) / len(valid_totals)
-            final = float(average.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+        final = _final_score(team.id, totals, counts, len(criteria), judge_ids)
         items.append(
             RankingTeamItem(
                 team_id=team.id,
