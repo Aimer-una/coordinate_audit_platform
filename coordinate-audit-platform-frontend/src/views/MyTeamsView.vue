@@ -8,8 +8,26 @@ import { listMyTeams } from '@/api/team'
 const router = useRouter()
 // 每页 6 个队伍卡片（一行 3 个，正好两行）
 const PAGE_SIZE = 6
+// 按队伍状态筛选：需要我处理的（未提交 / 被驳回）放前面
+const STATUS_TABS = [
+  { value: 'teacher_reject', label: '已驳回' },
+  { value: 'draft', label: '未提交' },
+  { value: 'submitted', label: '已提交' },
+  { value: 'teacher_pass', label: '已通过' },
+  { value: '', label: '全部' },
+]
+const activeStatus = ref('') // '' = 全部
+
 // 数据由后端按页返回，每次只取当前页
-const { items: teams, total: pagedTotal, page, loading, go } = usePagedList(listMyTeams, PAGE_SIZE)
+const { items: teams, total: pagedTotal, page, loading, go } = usePagedList(
+  (paging) => listMyTeams(paging, activeStatus.value),
+  PAGE_SIZE,
+)
+
+// 切换状态页签后回到第 1 页
+function switchTab() {
+  go(1)
+}
 
 
 const ROLE = {
@@ -57,8 +75,13 @@ onMounted(() => go(1))
       </el-button>
     </div>
 
+    <el-tabs v-model="activeStatus" class="status-tabs" @tab-change="switchTab">
+      <el-tab-pane v-for="tab in STATUS_TABS" :key="tab.value" :label="tab.label" :name="tab.value" />
+    </el-tabs>
+
     <div v-loading="loading" class="list-area">
-      <el-empty v-if="!loading && pagedTotal === 0" description="还没有加入任何队伍">
+      <el-empty v-if="!loading && pagedTotal === 0 && activeStatus" description="该状态下暂无队伍" />
+      <el-empty v-else-if="!loading && pagedTotal === 0" description="还没有加入任何队伍">
         <el-button type="primary" class="empty-btn" @click="router.push('/student/competitions')">
           去比赛列表看看
         </el-button>
@@ -142,6 +165,10 @@ onMounted(() => go(1))
 </template>
 
 <style scoped>
+.status-tabs {
+  margin-bottom: 14px;
+}
+
 .page-header {
   display: flex;
   align-items: center;

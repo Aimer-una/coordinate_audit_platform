@@ -13,13 +13,6 @@ async def get_by_id(db: AsyncSession, attachment_id: int) -> Attachment | None:
     return await db.get(Attachment, attachment_id)
 
 
-async def add(db: AsyncSession, attachment: Attachment) -> Attachment:
-    db.add(attachment)
-    await db.commit()
-    await db.refresh(attachment)
-    return attachment
-
-
 async def list_by_version(db: AsyncSession, version_id: int) -> list[Attachment]:
     """版本下的附件（含已移除的——移除只是挪走，不删除记录）"""
     result = await db.execute(

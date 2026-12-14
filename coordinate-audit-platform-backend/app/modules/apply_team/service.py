@@ -175,17 +175,23 @@ FINISHED_PHASES = ("已结束", "已关闭")
 
 
 async def list_my_teams(
-    db: AsyncSession, user: SysUser, page: int | None = None, page_size: int = 10
+    db: AsyncSession,
+    user: SysUser,
+    page: int | None = None,
+    page_size: int = 10,
+    status: str | None = None,
 ) -> list[MyTeamItem] | MyTeamPageResponse:
     """当前登录用户所属的队伍：队长/队员/指导老师三种身份都会返回。
 
     传 page 时只返回第 page 页的 page_size 支，外加总数；不传则返回全部（旧用法，保持不变）。
+    传 status 就只看这个申报状态的队伍，不传为全部。
     """
     offset = (page - 1) * page_size if page is not None else None
-    pairs = await repository.list_by_user(db, user.id, offset, page_size)
-    total = await repository.count_by_user(db, user.id) if page is not None else len(pairs)
+    pairs = await repository.list_by_user(db, user.id, offset, page_size, status)
+    total = await repository.count_by_user(db, user.id, status) if page is not None else len(pairs)
     if not pairs:
-        return []
+        # 分页时要保持 {total, items} 的结构（total 是 0），不能返回空列表，否则前端读不到 items
+        return MyTeamPageResponse(total=0, items=[]) if page is not None else []
 
     # 一次查齐所有涉及的用户名
     members_by_team: dict[int, list] = {}

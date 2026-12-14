@@ -57,8 +57,3 @@ async def forgot_password_reset(req: ForgotPasswordResetRequest, db: DB):
     await service.reset_forgot_password(db, req)
     return {"message": "密码重置成功，请使用新密码登录"}
 
-
-@router.get("/me", response_model=UserInfo)
-async def me(user: CurrentUser):
-    """获取当前登录用户信息（前端刷新页面后恢复登录态用）"""
-    return user
