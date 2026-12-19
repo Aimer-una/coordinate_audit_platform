@@ -34,6 +34,7 @@ coordinate_audit_platform/
 │   ├── sys_message.sql                   站内消息表
 │   ├── test_seed.sql                     评审功能测试数据（可选）
 │   ├── pyproject.toml / uv.lock          依赖
+│   ├── requirements.txt                  依赖（pip 安装用，由 uv.lock 导出）
 │   └── .env.example                      环境变量模板
 ├── coordinate-audit-platform-frontend/   前端
 │   └── src/views/                        18 个页面
