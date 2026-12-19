@@ -25,9 +25,11 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     # 启动时确保存在管理员账号（开发环境引导逻辑，详见 sys_user/service.py）
     await bootstrap_admin()
-    # 确保 MinIO 桶存在（文件上传依赖它；连不上不阻塞启动，只在上传时报错）
+    # 确保存储就绪（RustFS：确保桶存在，连不上不阻塞启动，只在上传时报错；local：建好目录）
     try:
+        # 把同步run_in_threadpool的阻塞函数放到线程池里执行，避免卡住 FastAPI 的主事件循环（Event Loop）
         await run_in_threadpool(storage.ensure_bucket)
+        logger.info("申报材料存储：%s", settings.storage.backend)
     except Exception as exc:  # noqa: BLE001 - 启动时存储不可用只警告，应用照常起来
         logger.warning("RustFS 连接失败（%s），文件上传将不可用；请检查 RUSTFS_ 配置和 RustFS 服务", exc)
     yield

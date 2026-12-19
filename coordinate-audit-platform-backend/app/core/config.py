@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, computed_field, MySQLDsn
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -84,13 +85,19 @@ class EmailCodeSettings(EnvSettings):
     max_attempts: int = Field(alias="EMAIL_CODE_MAX_ATTEMPTS", default=5)
 
 class RustfsSettings(EnvSettings):
-    """RustFS 对象存储配置（申报材料文件存储，S3 兼容，客户端沿用 minio-py）"""
+    """RustFS 对象存储配置（申报材料文件存储，S3 兼容，客户端沿用）"""
     # RustFS 服务的地址:端口，部署在虚拟机上时填虚拟机的 IP
     endpoint: str = Field(alias="RUSTFS_ENDPOINT", default="localhost:9000")
     access_key: str = Field(alias="RUSTFS_ACCESS_KEY", default="coordinate")
     secret_key: str = Field(alias="RUSTFS_SECRET_KEY", default="coordinate123456")
     bucket: str = Field(alias="RUSTFS_BUCKET", default="coordinate-audit")
     secure: bool = Field(alias="RUSTFS_SECURE", default=False)
+
+class StorageSettings(EnvSettings):
+    """申报材料的存储方式：rustfs（默认，S3 兼容对象存储）或 local（本地磁盘，单机部署用）"""
+    backend: Literal["rustfs", "local"] = Field(alias="STORAGE_BACKEND", default="rustfs")
+    # 本地存储的根目录，默认是后端项目下的 uploads/
+    dir: Path = Field(alias="LOCAL_STORAGE_DIR", default=APP_ROOT / "uploads")
 
 class FileSettings(EnvSettings):
     """上传文件限制"""
@@ -107,6 +114,7 @@ class Settings(BaseSettings):
     smtp: SmtpSettings = Field(default_factory=SmtpSettings)
     email_code: EmailCodeSettings = Field(default_factory=EmailCodeSettings)
     rustfs: RustfsSettings = Field(default_factory=RustfsSettings)
+    storage: StorageSettings = Field(default_factory=StorageSettings)
     file: FileSettings = Field(default_factory=FileSettings)
 
 
