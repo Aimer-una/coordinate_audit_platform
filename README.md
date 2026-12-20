@@ -29,10 +29,8 @@ coordinate_audit_platform/
 │   ├── app/main.py                       入口
 │   ├── app/modules/<模块>/               12 个业务模块，各含 router / service / repository / schemas / models
 │   ├── app/core/                         配置、数据库、鉴权、异常、邮件、存储
-│   ├── coordinate_audit_platform.sql     建表脚本（主体）
-│   ├── review_migration.sql              评审功能的表结构变更（新装也要执行）
-│   ├── sys_message.sql                   站内消息表
-│   ├── test_seed.sql                     评审功能测试数据（可选）
+│   ├── coordinate_audit_platform.sql     建表脚本（全部 12 张表）
+│   ├── demo_seed.sql                     演示数据（可选，可重复执行）
 │   ├── pyproject.toml / uv.lock          依赖
 │   ├── requirements.txt                  依赖（pip 安装用，由 uv.lock 导出）
 │   └── .env.example                      环境变量模板
@@ -45,7 +43,7 @@ coordinate_audit_platform/
 
 环境要求：Python 3.14+、uv、Node.js 20.19 或 22.12 以上、MySQL 8.0。详细步骤和常见问题见 [部署运行说明](docs/部署运行说明.md)。
 
-1. **建库**：在 MySQL 中新建数据库 `coordinate_audit_platform`（utf8mb4），依次执行 `coordinate_audit_platform.sql`、`sys_message.sql`、`review_migration.sql`。
+1. **建库**：在 MySQL 中新建数据库 `coordinate_audit_platform`（utf8mb4），执行 `coordinate_audit_platform.sql`。
 2. **配置后端**：把 `coordinate-audit-platform-backend/.env.example` 复制为 `.env`，填好数据库账号密码。
 3. **启动后端**：
    ```bash
@@ -54,7 +52,9 @@ coordinate_audit_platform/
    uv run python -m app.main
    ```
    服务运行在 `http://127.0.0.1:8001`，接口文档在 `http://127.0.0.1:8001/docs`。首次启动且库中没有管理员时，会自动创建管理员 `admin`（密码 `admin123456`）。
-4. **启动前端**：
+4. **导入演示数据（可选）**：后端启动过一次之后，在后端目录执行
+   `mysql -u root -p coordinate_audit_platform < demo_seed.sql`。会导入 4 个老师账号、12 个学生账号（密码都是 `123456`）、6 场处于不同阶段的比赛、队伍和部分评分，账号和每场比赛能演示什么写在脚本开头的注释里。脚本可以重复执行。
+5. **启动前端**：
    ```bash
    cd coordinate-audit-platform-frontend
    npm install

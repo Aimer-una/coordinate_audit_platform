@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { CircleCheck, Clock, Close, EditPen, Medal } from '@element-plus/icons-vue'
+import { Close, Medal } from '@element-plus/icons-vue'
 import { listCompetitionCriteria, listJudgingCompetitions } from '@/api/competition'
 
 const router = useRouter()
@@ -19,26 +19,20 @@ const PHASE_HINT = {
 }
 const FINISHED = ['已结束', '已关闭']
 // 四块统计各自用的图标
-const STAT_ICONS = { all: Medal, reviewing: EditPen, waiting: Clock, finished: CircleCheck }
 const PHASE_ORDER = ['评审中', '待评审', '已结束', '已关闭', '报名中', '未开始', '未发布']
 
 const isFinished = (c) => FINISHED.includes(c.phase)
 const countPhase = (phases) => competitions.value.filter((c) => [].concat(phases).includes(c.phase)).length
 
-// 顶部四块统计：每一块对应哪些阶段（null 表示全部）
+// 顶部页签：每一项对应哪些阶段（null 表示全部）
 const STATS = [
-  { key: 'all', phases: null, label: '全部评审比赛' },
-  { key: 'reviewing', phases: ['评审中'], label: '评审中 · 现在可以打分' },
+  { key: 'all', phases: null, label: '全部' },
+  { key: 'reviewing', phases: ['评审中'], label: '评审中' },
   { key: 'waiting', phases: ['待评审'], label: '待评审' },
   { key: 'finished', phases: FINISHED, label: '已结束' },
 ]
-// 当前选中哪一块，始终有一块是选中的；进页面默认是「全部评审比赛」
+// 当前选中哪一项页签，进页面默认是「全部」
 const activeStat = ref('all')
-
-// 点一块就选中它，下面的比赛列表只显示这个阶段的
-function selectStat(stat) {
-  activeStat.value = stat.key
-}
 
 // 下面卡片列表显示的比赛
 const visibleCompetitions = computed(() => {
@@ -124,25 +118,14 @@ onMounted(fetchList)
       </div>
     </div>
 
-    <!-- 顶部：按阶段统计我当评委的比赛有多少场。像页签一样用：点一块 = 只看这个阶段 -->
-    <div v-loading="loading" class="stat-row">
-      <div
-        v-for="stat in STATS"
-        :key="stat.key"
-        class="stat-card"
-        :class="{ 'stat-card--active': activeStat === stat.key }"
-        role="button"
-        tabindex="0"
-        @click="selectStat(stat)"
-        @keydown.enter="selectStat(stat)"
-      >
-        <span class="stat-icon"><el-icon :size="18"><component :is="STAT_ICONS[stat.key]" /></el-icon></span>
-        <div>
-          <div class="stat-num">{{ stat.phases ? countPhase(stat.phases) : competitions.length }}</div>
-          <div class="stat-label">{{ stat.label }}</div>
-        </div>
-      </div>
-    </div>
+    <!-- 顶部：按阶段筛选的页签。点一项 = 只看这个阶段的比赛 -->
+    <el-tabs v-model="activeStat" class="status-tabs">
+      <el-tab-pane v-for="stat in STATS" :key="stat.key" :name="stat.key">
+        <template #label>
+          <span>{{ stat.label }} <span class="tab-count">{{ stat.phases ? countPhase(stat.phases) : competitions.length }}</span></span>
+        </template>
+      </el-tab-pane>
+    </el-tabs>
 
     <div v-loading="loading" class="list-area">
       <el-empty
@@ -489,73 +472,12 @@ onMounted(fetchList)
   background: linear-gradient(135deg, #1d4ed8, #4f46e5);
 }
 
-/* ---------- 顶部统计 ---------- */
-.stat-row {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 14px;
-  margin-bottom: 18px;
+.status-tabs {
+  margin-bottom: 14px;
 }
 
-@media (max-width: 1100px) {
-  .stat-row {
-    grid-template-columns: repeat(2, 1fr);
-  }
-}
-
-.stat-card {
-  display: flex;
-  cursor: pointer;
-  transition: transform 0.2s, box-shadow 0.2s;
-  align-items: center;
-  gap: 14px;
-  padding: 16px 20px;
-  background: #fff;
-  border-radius: 16px;
-  box-shadow: 0 8px 28px rgba(23, 37, 90, 0.06);
-}
-
-.stat-icon {
-  display: grid;
-  place-items: center;
-  width: 42px;
-  height: 42px;
-  color: #6b7280;
-  background: #f3f4f6;
-  border-radius: 13px;
-  flex-shrink: 0;
-}
-
-/* 选中的那一块用蓝色突出 */
-.stat-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 10px 24px rgba(23, 37, 90, 0.1);
-}
-
-.stat-card--active {
-  background: linear-gradient(135deg, #1d4ed8, #4f46e5);
-  box-shadow: 0 10px 26px rgba(29, 78, 216, 0.28);
-}
-
-.stat-card--active .stat-icon {
-  color: #1d4ed8;
-  background: #fff;
-}
-
-.stat-card--active .stat-num,
-.stat-card--active .stat-label {
-  color: #fff;
-}
-
-.stat-num {
-  font-size: 24px;
-  font-weight: 700;
-  line-height: 1.1;
-  color: #1f2937;
-}
-
-.stat-label {
-  margin-top: 3px;
+/* 页签文字后的数量，淡一点 */
+.tab-count {
   font-size: 12px;
   color: #9ca3af;
 }
