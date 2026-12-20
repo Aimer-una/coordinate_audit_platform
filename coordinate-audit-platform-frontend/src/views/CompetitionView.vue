@@ -13,15 +13,11 @@ import {
 import { searchUsers } from '@/api/user'
 import {
   Bottom,
-  CircleCheck,
   Close,
-  EditPen,
   Finished,
-  List,
   Lock,
   Medal,
   Plus,
-  Promotion,
   Search,
   Top,
   UserFilled,
@@ -340,12 +336,12 @@ async function handleCriteriaSave() {
 }
 
 // ---------- 筛选：都在前端做（管理员一次取回全部比赛，数量不多）----------
-// 顶部四块统计。key 就是点击后要看的阶段，'' 表示全部；phases 是这一块统计哪些阶段
-const STATS = [
-  { key: '', phases: null, label: '全部比赛', icon: List },
-  { key: '报名中', phases: ['报名中'], label: '报名中', icon: Promotion },
-  { key: '评审中', phases: ['评审中'], label: '评审中', icon: EditPen },
-  { key: '已结束', phases: ['已结束', '已关闭'], label: '已结束', icon: CircleCheck },
+// 顶部页签。key 就是点击后要看的阶段，'' 表示全部；phases 是这个页签统计哪些阶段
+const PHASE_TABS = [
+  { key: '', phases: null, label: '全部' },
+  { key: '报名中', phases: ['报名中'], label: '报名中' },
+  { key: '评审中', phases: ['评审中'], label: '评审中' },
+  { key: '已结束', phases: ['已结束', '已关闭'], label: '已结束' },
 ]
 const PHASES = ['未发布', '未开始', '报名中', '待评审', '评审中', '已结束', '已关闭']
 // 列表的排列顺序：正在进行的在前，还没发布的草稿在后。同一阶段内保持接口返回的顺序
@@ -362,20 +358,15 @@ const TIME_TYPES = [
   { value: 'create_time', label: '创建时间' },
 ]
 
-// 当前看哪个阶段：'' = 全部。顶部统计块和下面的「状态」下拉用的是同一个值
+// 当前看哪个阶段：'' = 全部。顶部页签和下面的「状态」下拉用的是同一个值
 const activePhase = ref('')
 const keyword = ref('') // 比赛名称搜索
 const timeType = ref('end_time')
 const filterRange = ref([]) // [开始日期, 结束日期]，格式 YYYY-MM-DD；空数组 = 不按时间筛
 
-// 四块统计的数字：始终按全部比赛算，不随筛选变化
+// 页签上的数量：始终按全部比赛算，不随筛选变化
 const countPhases = (phases) =>
   phases ? items.value.filter((c) => phases.includes(c.phase)).length : items.value.length
-
-// 点顶部统计块：看这个阶段
-function selectStat(stat) {
-  activePhase.value = stat.key
-}
 
 // 有没有筛选条件（决定「重置」按钮是否可点）
 const hasFilter = computed(() => Boolean(activePhase.value || keyword.value.trim() || filterRange.value?.length))
@@ -453,25 +444,14 @@ onMounted(fetchList)
 
 <template>
   <div class="page">
-    <!-- 顶部：按阶段统计。点一块 = 只看这个阶段的比赛 -->
-    <div class="stat-row">
-      <div
-        v-for="stat in STATS"
-        :key="stat.key"
-        class="stat-card"
-        :class="{ 'stat-card--active': activePhase === stat.key }"
-        role="button"
-        tabindex="0"
-        @click="selectStat(stat)"
-        @keydown.enter="selectStat(stat)"
-      >
-        <span class="stat-icon"><el-icon :size="18"><component :is="stat.icon" /></el-icon></span>
-        <div>
-          <div class="stat-num">{{ countPhases(stat.phases) }}</div>
-          <div class="stat-label">{{ stat.label }}</div>
-        </div>
-      </div>
-    </div>
+    <!-- 顶部：按阶段筛选的页签 -->
+    <el-tabs v-model="activePhase" class="status-tabs">
+      <el-tab-pane v-for="tab in PHASE_TABS" :key="tab.key" :name="tab.key">
+        <template #label>
+          <span>{{ tab.label }} <span class="tab-count">{{ countPhases(tab.phases) }}</span></span>
+        </template>
+      </el-tab-pane>
+    </el-tabs>
 
     <!-- 列表（创建比赛在单独的页面里） -->
     <el-card class="panel-card" shadow="never">
@@ -910,77 +890,31 @@ onMounted(fetchList)
   border-radius: 16px;
 }
 
+/* 标题在左，主按钮靠右，和「我的队伍」页头一个布局 */
 .card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
   margin-bottom: 14px;
 }
 
-/* ---------- 顶部统计块 ---------- */
-.stat-row {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 14px;
-  margin-bottom: 16px;
+.header-text {
+  flex: 1;
+  min-width: 0;
 }
 
-@media (max-width: 1100px) {
-  .stat-row {
-    grid-template-columns: repeat(2, 1fr);
-  }
-}
-
-.stat-card {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 16px 20px;
-  cursor: pointer;
-  background: #fff;
-  border-radius: 16px;
-  box-shadow: 0 8px 28px rgba(23, 37, 90, 0.06);
-  transition: transform 0.2s, box-shadow 0.2s;
-}
-
-.stat-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 10px 24px rgba(23, 37, 90, 0.1);
-}
-
-.stat-icon {
-  display: grid;
-  place-items: center;
-  width: 42px;
-  height: 42px;
-  color: #6b7280;
-  background: #f3f4f6;
-  border-radius: 13px;
+/* 按钮不挤、不换行，始终贴在最右边 */
+.card-header > .create-btn {
   flex-shrink: 0;
 }
 
-/* 选中的那一块用蓝色突出 */
-.stat-card--active {
-  background: linear-gradient(135deg, #1d4ed8, #4f46e5);
-  box-shadow: 0 10px 26px rgba(29, 78, 216, 0.28);
+.status-tabs {
+  margin-bottom: 14px;
 }
 
-.stat-card--active .stat-icon {
-  color: #1d4ed8;
-  background: #fff;
-}
-
-.stat-card--active .stat-num,
-.stat-card--active .stat-label {
-  color: #fff;
-}
-
-.stat-num {
-  font-size: 24px;
-  font-weight: 700;
-  line-height: 1.1;
-  color: #1f2937;
-}
-
-.stat-label {
-  margin-top: 3px;
+/* 页签文字后的数量，淡一点 */
+.tab-count {
   font-size: 12px;
   color: #9ca3af;
 }
